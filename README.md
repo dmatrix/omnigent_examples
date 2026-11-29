@@ -5,7 +5,7 @@
 These examples help you get started with Omnigent. All examples can run locally or with a
 Databricks-hosted Omnigent Server.
 
-[![omnigent.ai](https://img.shields.io/badge/omnigent.ai-Visit-00C853)](https://omnigent.ai)
+![omnigent.ai](https://img.shields.io/badge/omnigent.ai-Visit-00C853)
 ![License: Apache-2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)
 ![Databricks](https://img.shields.io/badge/Databricks-FF3621?logo=databricks&logoColor=white)
 ![Claude](https://img.shields.io/badge/Claude-Anthropic-6B4FBB)
@@ -21,7 +21,7 @@ Databricks-hosted Omnigent Server.
 
 This repository contains example agent configurations for the [Omnigent](https://github.com/omnigent) meta-harness. Each example defines a [Custom Omnigent AI agent](https://omnigent.ai/docs/use/custom-agents) in YAML -- specifying the executor, system prompt, contextual and custom policies, skills, and tools. Six examples demonstrate different patterns, each using [session-based contextual policies](https://www.databricks.com/blog/contextual-policies-omnigent-using-session-state-better-govern-ai-agents) and the meta-harness for orchestrating agents and secured execution:
 
-1. **[Content Factory](examples/content_factory/README.md)** -- an agentic software factory across three harnesses: a Claude supervisor pulls a feature from a backlog, a Codex `blog_writer` drafts, a Claude `editor` returns PASS/REVISE/REJECT, a Claude `social_writer` derives short-form copy. Drafting is unattended; publishing and outbound posting stop at a custom stateful `publish_gate`. Scheduling itself is approval-gated too.
+1. **[Content Factory](examples/content_factory/README.md)** -- an agentic software factory across two harnesses: a Claude supervisor pulls a feature from a backlog, a Codex `blog_writer` drafts, a Claude `editor` returns PASS/REVISE/REJECT, a Claude `social_writer` derives short-form copy. Drafting is unattended; publishing and outbound posting stop at a custom stateful `publish_gate`. Scheduling itself is approval-gated too.
 2. **[Cross-Harness Coding](examples/cross_harness_coding/README.md)** -- multi-harness delegation (Codex implements, Claude reviews, one shared session)
 3. **[Harness Portability](examples/harness_portability/README.md)** -- one supervisor, four inspectors, four harnesses: a Code Project Health Inspector with Claude SDK, Codex, Pi, and Hermes sub-agents, including MLflow tracing of Claude and Codex.
 4. **[Secure Code Assistant](examples/secure_code_assistant/README.md)** -- session-based information flow control blocks web search after private code read, blocks file writes after web content reads, and enforces ALLOW, DENY, ASK policy guardrails, and budget control costs at session level.
@@ -199,6 +199,7 @@ omnigent server stop      # stop server and local host daemon
 ---
 
 Each example README has a full list of queries, and most have a `demo.md` walkthrough:
+
 - [Content Factory](examples/content_factory/README.md) -- [the cycle, step by step](examples/content_factory/README.md#the-cycle-step-by-step) and the [walkthrough](examples/content_factory/demo.md)
 - [Cross-Harness Coding queries](examples/cross_harness_coding/README.md#example-queries)
 - [Harness Portability queries](examples/harness_portability/README.md#example-queries)
@@ -217,6 +218,7 @@ By default each agent uses a direct API model (Anthropic or OpenAI). You can swa
 To use a different model, change the `executor` block in `config.yaml`:
 
 **Direct Anthropic API** (requires `ANTHROPIC_API_KEY` in `.env`):
+
 ```yaml
 executor:
   type: omnigent
@@ -226,6 +228,7 @@ executor:
 ```
 
 **Direct OpenAI API** (requires `OPENAI_API_KEY` in `.env`):
+
 ```yaml
 executor:
   type: omnigent
@@ -235,6 +238,7 @@ executor:
 ```
 
 **Local model via Ollama** (no API key needed):
+
 ```yaml
 executor:
   type: omnigent
@@ -246,6 +250,7 @@ executor:
 ```
 
 **Codex harness** (requires `OPENAI_API_KEY` in `.env`):
+
 ```yaml
 executor:
   type: omnigent
@@ -255,6 +260,7 @@ executor:
 ```
 
 **Pi harness** (requires Pi CLI: `npm i -g @earendil-works/pi-coding-agent`):
+
 ```yaml
 executor:
   type: omnigent
@@ -264,6 +270,7 @@ executor:
 ```
 
 Or override at the command line without editing the YAML:
+
 ```bash
 omnigent run examples/cross_harness_coding/ --model gpt-5.5 --harness codex
 omnigent run examples/harness_portability/ --harness pi
