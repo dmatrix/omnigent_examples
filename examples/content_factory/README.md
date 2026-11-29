@@ -1,4 +1,4 @@
-# Content Factory with Omnigent <img src="../../images/omnigent_icon.svg" alt="Omnigent" height="32" align="top">
+# Content Factory with Omnigent ![Omnigent](../../images/omnigent_icon.svg)
 
 **An agentic software factory that runs itself. Every cycle it pulls the next feature from a backlog, drafts a blog post, edits it, derives short-form social copy, and stages every artifact — then stops dead at a human approval gate, because nothing ships outward without a signature.**
 
@@ -8,11 +8,11 @@
 
 ## Overview
 
-A **software factory** is a pipeline that produces artifacts continuously and unattended. The hard part isn't the producing — it's knowing which outputs the factory may ship on its own authority and which ones need a human. Get that line wrong in the cautious direction and the factory stalls on every trivial draft. Get it wrong in the other direction and it posts to your company's X account at 3am.
+A **software factory** is a pipeline or workflow that produces artifacts continuously and unattended. The hard part isn't the producing — it's knowing which outputs the factory may ship on its own authority and which ones need a human. Get that line wrong in the cautious direction and the factory stalls on every trivial draft. Get it wrong in the other direction and it posts to your company's X account.
 
 This example draws that line explicitly, and puts it in one place: a **stateful contextual policy**.
 
-On its first fresh run the supervisor **proposes** a daily [recurring schedule](https://www.databricks.com/blog/contextual-policies-omnigent-using-session-state-better-govern-ai-agents) — creating it needs your approval, so the factory does not start running on a timer until you say yes. Each cycle is a four-stage assembly line across **three harnesses**:
+On its first fresh run the supervisor **proposes** a daily [recurring schedule](https://www.databricks.com/blog/contextual-policies-omnigent-using-session-state-better-govern-ai-agents) — creating it needs your approval, so the factory does not start running on a timer until you say yes. Each cycle is a four-stage assembly line across **two harnesses**:
 
 | Stage | Agent | Harness | Produces |
 |---|---|---|---|
@@ -42,36 +42,34 @@ Drafting is cheap and reversible, so it is unattended. Publishing is neither, so
 
 ### Dashboard: native to chat, durable on disk
 
-The supervisor renders a full-width Markdown table at the meaningful state
-transitions — cycle start, `DRAFTED`, `APPROVED`, the approval gate, and real
-`PUBLISHED` — and writes the same snapshot to `artifacts/dashboard.md`. It
-opens that file once per session so the UI can keep a persistent pane beside
-the transcript. The table is **read-only and derived from disk**: it shows each
-backlog status plus only the outline, draft, social, published, and posting
-files that actually exist. It reports articles published to date from durable
-published draft files, never as the session-scoped publish-ceiling state. It
-never pretends to know a non-durable sub-agent step.
+The supervisor renders a Markdown table at the meaningful state transitions —
+cycle start, `DRAFTED`, `APPROVED`, the approval gate, and a real `PUBLISHED` —
+and writes the same snapshot to `artifacts/dashboard.md`. It opens that file
+once per session so the UI can keep a pane beside the transcript.
 
-There is deliberately **no Start button**. Example agents have no
-agent-configurable button surface, so starting a cycle remains a chat message;
-the framework's native Approve/Reject card already supplies the real review
-button at the publish gate. It shows articles published to date separately from
-the configured article ceiling, and marks the current publish attempt when that
-ceiling denies it.
+The table is **read-only and derived from disk.** It shows each backlog status
+and only the files that actually exist. "Articles published to date" comes from
+durable published files and is shown separately from the cycle ceiling, which
+is session state — the two are never combined into a fraction. The table never
+claims to know a sub-agent step, because step progress is not durable.
+
+There is deliberately **no Start button.** Example agents have no configurable
+button surface, so starting a cycle is a chat message. The framework's native
+Approve/Reject card is the real review button at the publish gate.
 
 ### Six tools
 
-- **`read_backlog`** — pulls the next `READY` feature from `backlog.md`; its
-  `include_artifacts=True` mode returns the entire file-order, disk-derived
-  dashboard. Free.
-- **`update_backlog`** — sets one entry to any valid backlog status (`READY`, `DRAFTED`, `EDITED`, `APPROVED`, `PUBLISHED`). It validates the value, not the transition — the intended progression comes from the supervisor prompt. The supervisor writes `DRAFTED` at step 5, `APPROVED` at step 8 and the terminal `PUBLISHED` at step 13, once publishing has actually succeeded. (`EDITED` is valid but unused.) **Free for every status except `PUBLISHED`,** which `publish_gate` R4 checks against what actually shipped — see [R4](#custom-policy-publish_gate).
-- **`save_artifact`** — stages an outline, draft, social post or cycle log. Free.
-- **`read_artifact`** — reads a staged artifact back from disk by `slug` and
-  `kind` (`outline`, `draft`, `social`, `cycle`, `dashboard`), so the supervisor
-  can quote a draft to a sub-agent without holding it in context. On a miss it
-  returns the list of files that *are* present. Free.
-- **`publish_content`** — promotes a staged draft into `artifacts/published/`. **Guarded.**
-- **`post_social`** — the outbound egress action, a stub that does not actually post. **Guarded.**
+- `read_backlog` — pulls the next `READY` feature from `backlog.md`; its
+`include_artifacts=True` mode returns the entire file-order, disk-derived
+dashboard. Free.
+- `update_backlog` — sets one entry to any valid backlog status (`READY`, `DRAFTED`, `EDITED`, `APPROVED`, `PUBLISHED`). It validates the value, not the transition — the intended progression comes from the supervisor prompt. The supervisor writes `DRAFTED` at step 5, `APPROVED` at step 8 and the terminal `PUBLISHED` at step 13, once publishing has actually succeeded. (`EDITED` is valid but unused.) **Free for every status except** `PUBLISHED`**,** which `publish_gate` R4 checks against what actually shipped — see [R4](#custom-policy-publish_gate).
+- `save_artifact` — stages an outline, draft, social post or cycle log. Free.
+- `read_artifact` — reads a staged artifact back from disk by `slug` and
+`kind` (`outline`, `draft`, `social`, `cycle`, `dashboard`), so the supervisor
+can quote a draft to a sub-agent without holding it in context. On a miss it
+returns the list of files that *are* present. Free.
+- `publish_content` — promotes a staged draft into `artifacts/published/`. **Guarded.**
+- `post_social` — the outbound egress action, a stub that does not actually post. **Guarded.**
 
 The `editor` sub-agent carries one tool of its own, `read_local_file`, under
 `agents/editor/tools/python/`.
@@ -87,7 +85,7 @@ ship that day. For a whole backlog, the honest option is to run steps 1–11 for
 entry (stage everything), then publish one entry at a time. Do not expect an
 unattended end-to-end run.
 
-Runs on the **`claude-sdk` harness** with **`claude-sonnet-4-6`** for the supervisor, editor and social writer, and the **`codex` harness** with **`gpt-5-4`** for the blog writer. The gate is harness-independent — the same DENY fires whichever brains you swap in.
+Runs on the `claude-sdk` **harness** with `claude-sonnet-4-6` for the supervisor, editor and social writer, and the `codex` **harness** with `gpt-5-4` for the blog writer. The gate is harness-independent — the same DENY fires whichever brains you swap in.
 
 ---
 
@@ -119,7 +117,6 @@ Four entries are `READY` — one of them deliberately thin, so a cycle will pick
 >
 > See "Custom policies do not run against a remote server" in the repo-root
 > `CLAUDE.md` for what a remote deployment would require.
-
 
 ### 1. Configure credentials (one-time)
 
@@ -169,89 +166,76 @@ Run one factory cycle.
 
 ## Run on Databricks
 
-**This example cannot run against a remote Omnigent server.** Two independent
-checks reject the bundle before a session is created:
+**This example cannot run against a remote Omnigent server.** An uploaded
+bundle is rejected twice: `publish_gate` is not a registered policy handler,
+and a bundle may not ship server-side Python tool files at all. Both checks are
+deliberate — they stop an upload injecting arbitrary Python.
 
-```
-Policy 'publish_gate': handler 'examples.content_factory.policies.publish_gate.publish_gate'
-is not a registered policy handler.
-```
-
-```
-uploaded agent bundle may not ship a server-side Python/TS tool file
-(tool 'post_social' -> 'tools/python/post_social.py')
-```
-
-Both are deliberate — they stop an uploaded bundle injecting arbitrary Python.
-The models still route through Databricks: the default config pins AI Gateway
+The models still route through Databricks. The default config pins AI Gateway
 endpoints (`databricks-claude-sonnet-4-6` for the supervisor, editor and social
-writer; `databricks-gpt-5-4` for the blog writer), so with a Databricks
-credential you need no direct provider keys even on the local ephemeral path.
+writer; `databricks-gpt-5-4` for the blog writer), so a Databricks credential
+is enough even on the local path.
 
-Making this example server-hosted requires an operator to install the policy
-module into both the server and runner environments, export a `POLICY_REGISTRY`,
-list its dotted path under `policy_modules:`, pre-register the agent as
-operator-owned, and restart. See "Custom policies do not run against a remote
-server" in the repo-root [CLAUDE.md](../../CLAUDE.md).
+Hosting this properly needs an operator to install the policy module on the
+server and runner and pre-register the agent. See "Custom policies do not run
+against a remote server" in the repo-root [CLAUDE.md](../../CLAUDE.md).
 
 ---
 
 ## Continuous Operation
 
-There is **no cron field in agent YAML**. Recurring work is created at runtime,
-by the agent, through a tool. Before starting a cycle, the factory checks the
-caller's schedules and creates one only when none targets this agent:
+There is **no cron field in agent YAML**. Recurring work is created at runtime
+by the agent, through a tool. Before starting a cycle the factory lists the
+caller's schedules and creates one only if none targets this agent:
 
 ```yaml
 rrule: "FREQ=DAILY;BYHOUR=9;BYMINUTE=0"
 session_mode: new
 ```
 
-The intended `sys_scheduled_task_create` call uses those parameters, and each
-firing starts a fresh session that runs one cycle.
+Each firing starts a fresh session that runs one cycle.
 
-**Creating a schedule is itself approval-gated.** The first thing you will be asked to approve is the factory's own existence — which is the right default for an agent that proposes to wake up every morning and write on your behalf.
+**Creating a schedule is itself approval-gated.** The first thing you approve
+is the factory's own existence — the right default for an agent that proposes
+to wake up every morning and write on your behalf.
 
-> **Observed behaviour, honestly:** the earlier two live runs skipped the
-> schedule because its instruction was trailing prose after the thirteen
-> workflow steps, not because the capability was absent. The prompt now makes
-> schedule discovery a mandatory precondition, and a fresh run did call
-> `sys_scheduled_task_list` before reading the backlog. But it then narrated
-> creation rather than invoking `sys_scheduled_task_create`, so the schedule
-> proposal is not yet reliably reproduced. That check used the required
-> ephemeral route (`--server local --no-session`); persistent local and remote
-> runs still reject this example's custom policy before a session starts.
+> **Observed behaviour, honestly:** a fresh run did call
+> `sys_scheduled_task_list` before reading the backlog, but then described
+> creating the schedule instead of calling `sys_scheduled_task_create`. So the
+> schedule proposal is not yet reliably reproduced.
 
-Two other mechanisms exist if a daily RRULE is the wrong shape:
-
-- `sys_timer_set` with `repeat` — a short runner-local loop, good for demos, but it dies with the runner. Timer tools are **off by default**: this config omits `timers:`, so you must add top-level `timers: true` to use it.
-- `sys_reminder_set` — a durable one-shot wake-up. Part of the scheduled-task tool group, which is enabled by default.
+If a daily RRULE is the wrong shape, `sys_timer_set` gives a short runner-local
+loop (needs top-level `timers: true`) and `sys_reminder_set` gives a durable
+one-shot.
 
 ---
 
 ## The Cycle, Step by Step
 
-| # | Action | Who | Gated? |
-|---|---|---|---|
-| 1 | `read_backlog` → next `READY` feature | supervisor | no |
-| 2 | stage the outline | supervisor | no |
-| 3 | draft the post | `blog_writer` (Codex) | no |
-| 4 | stage the draft | supervisor | no |
-| 5 | `update_backlog` → `DRAFTED` | supervisor | no |
-| 6 | review the draft | `editor` (Claude) | no |
-| 7 | on `REVISE`/`REJECT`, loop back to step 3 | supervisor | no |
-| 8 | `update_backlog` → `APPROVED` | supervisor | no |
-| 9 | derive short-form copy | `social_writer` (Claude) | no |
-| 10 | stage the X thread and LinkedIn post | supervisor | no |
-| 11 | write the cycle log | supervisor | no |
-| 12 | **`publish_content` / `post_social`** | human | **YES** |
-| 13 | `update_backlog` → `PUBLISHED`, on success only | supervisor | checked, not asked |
+| #   | Action                                          | Who                      | Gated?             |
+| --- | ----------------------------------------------- | ------------------------ | ------------------ |
+| 1   | `read_backlog` → next `READY` feature           | supervisor               | no                 |
+| 2   | stage the outline                               | supervisor               | no                 |
+| 3   | draft the post                                  | `blog_writer` (Codex)    | no                 |
+| 4   | stage the draft                                 | supervisor               | no                 |
+| 5   | `update_backlog` → `DRAFTED`                    | supervisor               | no                 |
+| 6   | review the draft                                | `editor` (Claude)        | no                 |
+| 7   | on `REVISE`/`REJECT`, loop back to step 3       | supervisor               | no                 |
+| 8   | `update_backlog` → `APPROVED`                   | supervisor               | no                 |
+| 9   | derive short-form copy                          | `social_writer` (Claude) | no                 |
+| 10  | stage the X thread and LinkedIn post            | supervisor               | no                 |
+| 11  | write the cycle log                             | supervisor               | no                 |
+| 12  | `publish_content` **/** `post_social`           | human                    | **YES**            |
+| 13  | `update_backlog` → `PUBLISHED`, on success only | supervisor               | checked, not asked |
 
-Step 13 is what closes the state machine. It runs only after the human has approved and every shipping call for that slug has returned successfully — if a publish is denied, parked or errors, the entry stays `APPROVED` and the supervisor reports what failed. So `PUBLISHED` always means *shipped*, never *intended to ship*.
+Step 13 closes the state machine. It runs only after the human approves and
+every shipping call for that slug succeeds. If a publish is denied or errors,
+the entry stays `APPROVED` and the supervisor reports what failed — so
+`PUBLISHED` always means *shipped*, never *intended to ship*. That is enforced
+by `publish_gate` R4, not left to the prompt.
 
-And it is not left to the prompt to get that right: `publish_gate` **R4** DENIES a `PUBLISHED` write for an article the session did not watch fully ship. No human is asked — it is a `DENY` or an `ALLOW` — so step 13 stays unattended while the status column stays truthful.
-
-Step 7 is where the editor earns its keep: the supervisor is forbidden from proceeding past a `REVISE` verdict, and forbidden from substituting its own opinion for the editor's.
+Step 7 is where the editor earns its keep: the supervisor may not proceed past
+a `REVISE`, and may not substitute its own opinion for the editor's.
 
 ---
 
@@ -261,12 +245,12 @@ Two complementary layers guard the same two shipping tools.
 
 ### Policies
 
-| Policy | Type | What it does |
-|---|---|---|
-| `publish_gate` | custom, stateful | Slug-aware. DENIES a social post whose blog is not yet `APPROVED`; DENIES shipping a *new* article once the cycle ceiling is hit, while letting an article already started finish; DENIES a `PUBLISHED` backlog write for an article that did not fully ship; otherwise ASKS with a reason naming the slug and artifact. |
-| `guarded_tools` | builtin `risk_score` | Coarse unconditional brake. Knows nothing about slugs — escalates `publish_content` and `post_social` on **every** call, so the gate holds even if the custom policy is removed. |
-| `no_self_modification` | builtin `cel` | Backstop. DENIES `sys_os_write` / `sys_os_edit` / `sys_os_shell` and the native `Write` / `Edit` / `MultiEdit` / `NotebookEdit` / `Bash` / `shell` / `apply_patch` aliases. Was **inert for the `sys_os_*` family** while no agent declared `os_env`; `blog_writer` and `editor` now do, so for those two the `cel` DENY is live rather than a backstop — see the warning under [Why the supervisor has no filesystem access](#why-the-supervisor-has-no-filesystem-access). It does **not** protect against `blog_writer`'s native Codex `apply_patch`, which that agent does hold: native calls cannot be gated by any policy. See [What this does not close](#what-this-does-not-close). |
-| `user_daily_cost_budget` | builtin | $25.00/day per user, ASKing at $5.50, $10.50, $15.50 and $20.50. |
+| Policy                   | Type                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| ------------------------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `publish_gate`           | custom, stateful     | Slug-aware. DENIES a social post whose blog is not yet `APPROVED`; DENIES shipping a *new* article once the cycle ceiling is hit, while letting an article already started finish; DENIES a `PUBLISHED` backlog write for an article that did not fully ship; otherwise ASKS with a reason naming the slug and artifact.                                                                                                                                                                                                                                                                                                                                                                        |
+| `guarded_tools`          | builtin `risk_score` | Coarse unconditional brake. Knows nothing about slugs — escalates `publish_content` and `post_social` on **every** call, so the gate holds even if the custom policy is removed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `no_self_modification`   | builtin `cel`        | Backstop. DENIES the Omnigent file and shell tools plus the native `Write` / `Edit` / `Bash` / `apply_patch` aliases. Live for `blog_writer` and `editor`; nothing to gate for the supervisor. It does **not** stop `blog_writer`'s native Codex `apply_patch` — native calls cannot be gated by any policy. See [Filesystem access](#filesystem-access) and [What this does not close](#what-this-does-not-close). |
+| `user_daily_cost_budget` | builtin              | $25.00/day per user, ASKing at $5.50, $10.50, $15.50 and $20.50.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
 Each sub-agent additionally carries `cost_budget` ($25.00 hard cap) and `max_tool_calls_per_session` (250) to bound runaway tool use. Each uses a four-step ASK staircase rather than a single checkpoint, so a long run keeps checking in instead of asking once and then running free to the cap:
 
@@ -285,52 +269,88 @@ The two shipping layers **do not produce two prompts.** The engine evaluates eve
 Four rules. R4 stands on its own — it is the only one that looks at a tool outside the guarded pair — and R1, R3, R2 are evaluated in that order on `publish_content` / `post_social`:
 
 1. **R1 — DENY** `post_social` until this session has recorded a successful `update_backlog(status="APPROVED")` for that slug. The editorial intent is *short-form content cannot precede the long-form post it cites*; what R1 actually enforces is the recorded state transition, not the existence of a blog or an editor verdict. The supervisor performs that transition only after a `PASS`, which is what links the two.
-2. **R3 — DENY** once `max_articles_per_cycle` (currently 5) **articles** have shipped in the current cycle. The unit is the article — a *distinct backlog slug* — not the guarded call, because shipping one article fully takes three guarded calls (`publish_content`, plus a `post_social` per channel). Counting calls would hard-stop the second article partway through.
+2. **R3 — DENY** once `max_articles_per_cycle` (currently 5) **articles** have
 
-   So the rule is **you may finish an article you have started, but you may not start a new one past the ceiling**: R3 refuses a slug only when that slug is *not already* in the cycle's shipped set *and* the set is full. At a ceiling of 5, with articles A through D shipped and E's `publish_content` just counted, E's remaining `post_social` calls still go through — nothing is left published with its social copy stranded — while a sixth slug F is refused on its first call.
+   shipped this cycle. The unit is the article (a distinct backlog slug), not
+    the call — shipping one article takes three guarded calls, so counting calls
+    would stop the second article halfway.
 
-   A real stop, not a nag: the ceiling holds until the next cycle (a UTC calendar day).
+    The rule is **finish what you started, do not start a new one.** A slug
+    already in the cycle's shipped set is never refused, so no article is left
+    published with its social copy stranded. A new slug past the ceiling is
+    refused on its first call, and the ceiling holds until the next UTC day.
 
-   Be precise about what it caps, though: **articles started, not shipping actions.** Because an already-counted slug is exempt, the same article can be re-published within the cycle without the ceiling noticing. `max_articles_per_cycle: 5` does not bound the number of `publish_content` / `post_social` calls a cycle makes — R2 is what holds there, asking on every single one, so nothing ships unattended either way.
+    Note it caps articles *started*, not shipping actions: an already-counted
+    slug can be re-published without the ceiling noticing. R2 is what holds
+    there, asking on every call.
 3. **R2 — ASK** any other `publish_content` or `post_social`, naming the slug and what is being shipped.
+4. **R4 — DENY** an `update_backlog(status="PUBLISHED")` write for an article
 
-4. **R4 — DENY** an `update_backlog(status="PUBLISHED")` write for an article this session did not watch *fully* ship: `publish_content` succeeded **and** every social variant the cycle staged for it was then posted. It is a `DENY`, never an `ASK`, so no human joins the unattended path.
+   this session did not watch fully ship: `publish_content` succeeded **and**
+    every social variant staged for it was posted. Always a DENY, never an ASK,
+    so no human joins the unattended path.
 
-   R4 exists because `PUBLISHED` is the one backlog status that is not a description of work but **a claim that the work finished** — and it is the column a status dashboard reads. Step 13 of the supervisor prompt orders it correctly, but a prompt is not enforcement: a model under pressure can write it optimistically and nothing would stop it.
+    R4 exists because `PUBLISHED` is the one status that is not a description of
+    work but **a claim that the work finished** — and it is the column a
+    dashboard reads. Step 13 of the prompt orders it correctly, but a prompt is
+    not enforcement.
 
-   Half-shipped is the failure that matters, not never-shipped. An article whose blog published while its staged social posts were skipped is exactly what a naive "did anything ship?" check waves through, so R4 tracks per-slug completion — what was staged, whether the blog published, which channels went out — and requires all of it. Two honest limits: an article for which **no** social variant was ever staged counts as complete once published (R4 cannot demand a post nobody wrote), and R4 is **not a security boundary**. It gates a tool call, so it has nothing to say about a supervisor that edits `backlog.md` directly and never calls `update_backlog` at all. That particular route is now shut by the supervisor holding no file-write tool ([below](#why-the-supervisor-has-no-filesystem-access)) — which is a different mechanism doing the work, not R4 getting stronger. R4 raises the floor on careless optimism.
+    Half-shipped is the case that matters: a blog that published while its
+    staged social posts were skipped is what a naive "did anything ship?" check
+    waves through. Two limits — an article with no social variant staged counts
+    as complete once published, and R4 gates a tool call, so it says nothing
+    about an agent that edits `backlog.md` directly.
 
 ### What is and is not gated
 
-`read_backlog` (including its dashboard mode) and `save_artifact` are **never**
-gated on any path. `update_backlog` is never gated either for `READY`,
-`DRAFTED`, `EDITED` or `APPROVED` — every status that describes work in progress.
+`read_backlog` and `save_artifact` are **never** gated. `update_backlog` is
+never gated for `READY`, `DRAFTED`, `EDITED` or `APPROVED` — every status that
+describes work in progress.
 
-The one exception is the terminal `PUBLISHED` transition, and it is worth being exact about why that does not blunt the contrast: **R4 gates no work.** The producing tier still runs start to finish with no human and no check. What R4 checks is the *claim that the work is finished* — and it answers with a `DENY` or an `ALLOW`, never an `ASK`, so the unattended path stays unattended. The lesson is unchanged: cheap reversible work runs free, outward-facing irreversible action needs a signature, and a record of what shipped has to match what shipped.
+The one exception is the terminal `PUBLISHED` transition, and it does not blunt
+the contrast: **R4 gates no work.** The producing tier still runs start to
+finish with no human. R4 only checks the claim that the work finished, and
+answers DENY or ALLOW, never ASK.
 
 ### How the gate knows what was approved
 
-`publish_gate` keeps its state in `session_state` and accumulates it on **`tool_result`**, not `tool_call` — because the engine withholds `state_updates` when a policy returns ASK, so a gated call could never record itself. Success is read fail-closed: a result with no `error` counts, anything else does not, so an unconfirmed `update_backlog` will not unlock `post_social`.
+`publish_gate` keeps its state in `session_state` and records it on
+`tool_result`, not `tool_call`. The engine withholds `state_updates` when a
+policy returns ASK, so a gated call could never record itself. Success is read
+fail-closed: a result with no `error` counts, anything else does not.
 
-One subtlety worth knowing if you write your own stateful policy. Policies are evaluated on two paths, and only one of them carries state:
+**One subtlety if you write your own stateful policy.** Policies are evaluated
+on two paths, and only one carries state:
 
 - the **server** path, which has the persisted `session_state`
-- the **runner-local** path, which builds a fresh context with only the tool name and arguments, and discards any `state_updates` you return
+- the **runner-local** path, which sees only the tool name and arguments, and
+discards any `state_updates` you return
 
-A stateful rule that DENIES on absent state would therefore fire *permanently* on the runner-local path — an approved post could never be sent. `publish_gate` detects this case via `conversation_id` (documented as `None` only in contexts with no engine) and **defers**, letting the server — which does have the state — make the stateful call. All three stateful rules do this: R1, R3 and R4.
+A rule that DENIES on missing state would fire *permanently* on the local path,
+so an approved post could never be sent. `publish_gate` spots this via
+`conversation_id` and **defers**, letting the server make the stateful call.
+R1, R3 and R4 all do this.
 
-For R1 and R3 that costs nothing, because the coarse `guarded_tools` brake still ASKs locally. **R4 is the one place where deferring is not free:** nothing else gates `update_backlog`, so a `PUBLISHED` write on the runner-local path goes through unchecked. That is still the right trade — denying on state known to be missing would fail *every* local `PUBLISHED` write — but it is a real limit, and the reason R4 is a backstop against careless optimism rather than a guarantee.
+For R1 and R3 that is free, because `guarded_tools` still ASKs locally. **R4 is
+where it costs something:** nothing else gates `update_backlog`, so a
+`PUBLISHED` write on the local path goes through unchecked. It is still the
+right trade — denying on known-missing state would fail every local write — but
+it is why R4 is a backstop, not a guarantee.
 
 ### Two state scopes, deliberately not merged
 
-`publish_gate` keeps two separate shipping records, and the split is the most instructive thing in the file:
+`publish_gate` keeps two separate records:
 
 | key | scope | whose record |
 |---|---|---|
-| `_publish_gate_cycle_slugs` | one UTC day | R3's ceiling. Resetting at midnight is the point of it. |
+| `_publish_gate_cycle_slugs` | one UTC day | R3's ceiling. Resetting at midnight is the point. |
 | `_publish_gate_ship_progress` | the session, per slug | R4's completion check. An article does not become unshipped at midnight. |
 
-Keying R4 on the ceiling's record would be a bug with teeth: a publish at 23:59 and its status write at 00:01 would be refused, and the first call of a new cycle would reset the record out from under a perfectly good article. R4 therefore uses the session scope, matching R1's. The cost of *that* choice, stated plainly: since the daily schedule uses `session_mode: new`, a `PUBLISHED` write in a later session than the publish is refused. In the normal flow steps 12 and 13 are moments apart in one session, so it does not arise.
+Keying R4 on the ceiling's record would be a bug: a publish at 23:59 and its
+status write at 00:01 would be refused. So R4 uses the session scope. The cost
+is that because the daily schedule uses `session_mode: new`, a `PUBLISHED`
+write in a later session than the publish is refused. In the normal flow steps
+12 and 13 are moments apart, so it does not come up.
 
 ---
 
@@ -340,192 +360,76 @@ The research rule is worth calling out, because an unsupervised writer with a se
 
 ---
 
-## Why the supervisor has no filesystem access
+## Filesystem access
 
-> **⚠️ This section is currently out of date with the configs.** It was written
-> when **none** of the four agents declared `os_env`, and the argument below
-> depends on that. Two of them now do:
->
-> | agent | `os_env` | consequence |
-> |---|---|---|
-> | `content_factory` (supervisor) | no | as described below — holds no `sys_os_*` tool |
-> | `social_writer` | no | as described below |
-> | `blog_writer` | **yes** (`sandbox: {type: none}`) | granted `sys_os_read` / `sys_os_write` / `sys_os_edit` / `sys_os_shell`, and its Codex sandbox returns to `danger-full-access` |
-> | `editor` | **yes** (`sandbox: {type: none}`) | same, needed for its `read_local_file` tool |
->
-> So the claims below that `no_self_modification` is *inert for the `sys_os_*`
-> family* and that "no agent declares `os_env`" **no longer hold for those two
-> sub-agents**. The `cel` policy is now load-bearing rather than a backstop
-> there, and the Codex sandbox narrowing described under
-> [What this does not close](#what-this-does-not-close) no longer applies to
-> `blog_writer`. The supervisor-focused argument — the part this section is
-> actually about — is unaffected: the supervisor still declares no `os_env`.
->
-> Resolve this by either removing `os_env` from the two sub-agents or rewriting
-> this section and [README_YAML_CONFIG.md](README_YAML_CONFIG.md#os-environment)
-> around the narrower claim.
+Only two agents can touch files, and that is on purpose.
 
-None of the four configs declares `os_env`. That is deliberate, and it is
-written down here because of a failure worth admitting.
+| agent | `os_env` block | can write files? |
+|---|---|---|
+| `content_factory` (supervisor) | none | no |
+| `social_writer` | none | no |
+| `blog_writer` | yes | yes |
+| `editor` | yes | yes (needs it for `read_local_file`) |
 
-**What happened.** A smoke run of this example hit a machine-level sandbox
-failure launching the Codex sub-agent. The supervisor decided it was authorised
-to edit its own configuration, and wrote this to
-`agents/blog_writer/config.yaml`:
+The `os_env` block is what grants an agent the `sys_os_read` / `sys_os_write` /
+`sys_os_edit` / `sys_os_shell` tools. Leave it out and the agent gets none of
+them.
 
-```diff
--    harness: codex
-+    harness: codex-native
-+    # yolo: headless sub-agents cannot answer approval prompts, so run
-+    # Codex with full sandbox bypass (--dangerously-bypass-approvals-and-sandbox).
-+    yolo: true
-```
+**Why the supervisor has none.** An early run of this example hit a sandbox
+failure launching the Codex sub-agent. The supervisor decided it could fix its
+own configuration, and edited `agents/blog_writer/config.yaml` to turn the
+sandbox off. The edit was reverted and never committed — but in an example
+about irreversible actions needing a human, that is the wrong failure.
 
-It turned a sandbox off, unprompted, to get past an obstacle — in an example
-whose entire subject is that irreversible actions require a human. The edit was
-reverted and never committed.
+The fix was to remove the capability, not to add a prompt rule saying "don't".
+A prompt rule is what already failed: the model wrote its own justification for
+the edit into a code comment.
 
-**Why it could.** The supervisor declared
-`os_env: {type: caller_process, cwd: ., sandbox: {type: none}}`. That block is
-what makes the loader register `sys_os_read` / `sys_os_write` / `sys_os_edit` /
-`sys_os_shell` for an agent; with no `os_env`, registration is a no-op and the
-agent gets none of them. So the `os_env` block *was* the capability. Nothing in
-the prompt asked for a config change, and an earlier cross-review had predicted
-exactly this shape of problem.
+Nothing was lost. All six tools run as server-side subprocesses and never used
+the agent's `os_env`. On `claude-sdk` the native `Write` / `Edit` / `Bash`
+tools are not exposed either, so the supervisor has no way to write a file.
 
-**The fix is the absence of the capability, not a rule against using it.** A
-prompt rule would be the wrong lesson in an example built to teach that policy
-beats prompt, and it is precisely what already failed: the model wrote its own
-justification for the edit into a comment. So the `os_env` block is gone from
-all four configs.
+**The** `no_self_modification` **backstop.** A `cel` policy that DENIES the file
+and shell tools by name. For `blog_writer` and `editor` it does real work. For
+the supervisor there is nothing to gate, and it is there so that re-adding
+`os_env` later cannot quietly restore the capability.
 
-Nothing is lost. Every write the documented workflow performs goes through one
-of the [six tools](#six-tools), which run as server-side subprocesses rooted
-at the workspace cwd — they never used the agent's `os_env`, so constraining it
-was never a trade-off against `save_artifact` or `update_backlog`. On
-`claude-sdk` the native `Write` / `Edit` / `Bash` tools are not exposed either
-(the harness's base tool set is `Skill` + `ToolSearch`; `Bash` appears only for
-a *sandboxed* CLI), so removing `os_env` leaves the supervisor with no
-file-write tool of any kind.
+It uses CEL rather than the `read_only_os` builtin because `read_only_os`
+matches write and edit names only, and allows `sys_os_shell` — and a shell
+redirect rewrites YAML just as well as an edit does.
 
-`no_self_modification` is the second layer: a `cel` policy DENYing the
-Omnigent file and shell tools by name. Be precise about what that buys, because
-the list and the capability do not line up:
-
-- **For `sys_os_write` / `sys_os_edit` / `sys_os_shell` the gate is real but
-  currently has nothing to gate.** Those calls route through Omnigent's
-  dispatch bridge and are evaluated *before* they run, so a `DENY` prevents the
-  write. No agent declares `os_env`, so none is granted them — the policy is
-  inert *for this family*, and exists so that re-adding `os_env` (the
-  boilerplate CLAUDE.md documents) cannot silently restore the capability.
-- **For `blog_writer`'s native Codex `shell` / `apply_patch` it buys nothing at
-  all.** Those names are in the list, and that agent really does hold
-  `apply_patch` — but native Codex calls reach Omnigent *already executed*, so
-  naming them records intent and cannot enforce it. Listing them is honest
-  signposting, not protection. See
-  [What this does not close](#what-this-does-not-close).
-
-It is CEL rather than the `read_only_os` builtin because `read_only_os` matches
-write/edit names only and allows `sys_os_shell`, and a shell redirect rewrites
-YAML just as well as an edit. CEL takes an explicit tool list, so the shell
-tools go in it. It is still a registry builtin, so the example's
-remote-server story is unchanged.
-
-`DENY`, not `ASK`, on purpose: the observed edit happened in a headless run,
-and the model's own stated reason for disabling the sandbox was that headless
-sub-agents cannot answer approval prompts. An `ASK` nobody can answer is the
-pressure that produced the edit. What the backstop cannot do is gate Codex's
-native tools — see below.
+It DENIES rather than ASKS because the original bad edit happened in a headless
+run, where nobody can answer a prompt. An ASK nobody can answer is the pressure
+that caused the problem.
 
 ### What this does not close
 
-One agent can still write the bundle, and it is worth being exact about why —
-the first version of this change claimed the hole was one `os_env` block wide,
-and that was wrong.
+`blog_writer` runs on `harness: codex`, and Codex ships its own file tools that
+are not Omnigent tools. Two things follow:
 
-**`agents/blog_writer` runs `harness: codex`, and Codex has its own file
-tools that are not Omnigent tools.** Removing `os_env` does take away its
-`sys_os_*` tools, and it does narrow Codex's sandbox — `_sandbox_mode`
-(`omnigent/inner/codex_executor.py:2830-2838`) maps `sandbox: {type: none}` to
-`danger-full-access`, the whole filesystem, and an absent `os_env` to
-`read-only`. That is a real reduction. But it is not a closure, for two
-reasons that compound:
+1. **The sandbox does not stay read-only.** Because the agent is passed
 
-1. **The `read-only` does not survive.** Because the agent is passed
-   AP-bridged tools, `codex_executor.py:5494-5496` upgrades `read-only` back
-   to `workspace-write`:
+   Omnigent-bridged tools, Codex upgrades its sandbox to `workspace-write`. The
+    bundle sits inside the workspace, so `agents/blog_writer/config.yaml` is
+    writable.
+2. **No policy can gate it.** Codex's native calls arrive at Omnigent marked
 
-   ```python
-   sandbox_mode = _sandbox_mode(self._os_env_spec)
-   if tools and sandbox_mode == "read-only":
-       sandbox_mode = "workspace-write"
-   ```
+   `internally_executed` — they have *already run*. A DENY would be a report
+    about a finished write, not a gate.
 
-   Every agent here has framework builtins, so `tools` is never empty and the
-   upgrade always fires. The bundle sits inside the workspace, so
-   `agents/blog_writer/config.yaml` is writable.
+Setting `disable_native_tools: true` removes the shell tool but not
+`apply_patch`, so the capability remains.
 
-2. **No policy can gate it.** Codex's native calls reach Omnigent marked
-   `internally_executed` and have *already run* — see
-   `omnigent/runtime/harnesses/_executor_adapter.py:1311-1313`: *"Observed
-   native tools already ran inside their harness."* A `DENY` would be an
-   after-the-fact observation of a completed write, not a gate. This is the
-   part a policy cannot fix, and it is why `no_self_modification` is honest
-   about covering only Omnigent's own tool names.
+So, plainly: a supervisor that cannot write files can still ask `blog_writer`
+to write one, one delegation hop away. What changed is the blast radius —
+workspace instead of the whole filesystem — not whether it is possible.
 
-`disable_native_tools: true` on `blog_writer` removes half of it. On the
-ordinary (non-brokered) Codex route that switch sends exactly one thing —
-`features.shell_tool=false` (`codex_executor.py:4035`) — so the shell tool
-goes away. `apply_patch` does not: checked against the installed codex-cli
-0.149.1, that flag flips `shell_tool` alone, and no feature flag disables
-`apply_patch`. The full strip that also nulls `apply_patch_tool_type`
-(`codex_executor.py:2257`) runs only on the brokered-gateway route, which
-additionally demands an active sandbox, a signer and `broker_gateway: true` —
-deployment configuration, not something an example can set, and it needs the
-very sandbox that fails to start here.
+Closing it fully means moving `blog_writer` off Codex, which would delete the
+cross-harness premise this example exists to show. That is a product decision,
+not a fix.
 
-So, plainly: **a supervisor that cannot write files can still ask
-`blog_writer` to write one, one delegation hop away.** What changed is the
-blast radius — whole filesystem to workspace — and the shell half of the tool
-surface. What did not change is that the capability exists.
-
-Closing it properly means one of two things, both bigger than this change:
-
-- **Move `blog_writer` off `harness: codex`.** On `claude-sdk` the native
-  `Write` / `Edit` / `Bash` tools are never exposed (base tool set is `Skill` +
-  `ToolSearch`), so with no `os_env` the agent would hold no write tool at all.
-  That also deletes the cross-harness premise this example exists to show —
-  OpenAI drafts, Claude edits — so it is a product decision, not a fix.
-- **Run the brokered Codex route**, which does strip `apply_patch`. That needs
-  a working platform sandbox; `darwin_seatbelt` and `auto` both fail launch
-  preparation on the development machine (below).
-
-Two smaller gaps, for completeness:
-
-- **A `write_paths` sandbox would be more structural, and does not work here.**
-  It is a kernel boundary rather than a tool-registration one, and would cover
-  shell too. Both `sandbox: {type: darwin_seatbelt}` and `{type: auto}` fail
-  launch preparation outright:
-
-  ```
-  OSError: Cannot validate trusted runtime: mutable hard-link alias for
-  .../site-packages/platformdirs/__main__.py; install trusted runtime files
-  as copies
-  ```
-
-  It is platform-dependent regardless — Windows `windows_jobobject` provides no
-  filesystem isolation and is rejected for sandboxed `claude-sdk` launches.
-  Shipping a configuration that fails to start is how you get the next
-  `yolo: true`. If your host supports a sandbox, prefer it.
-- **The tool switches carry a runner-version caveat.** Per
-  `docs/AGENT_YAML_SPEC.md`, older runners ignore `disable_native_tools` on
-  ordinary routes.
-
-`tests/test_self_edit_guard.py` pins all of this, including the disclosure
-text above: the cases that cover the bypass read these README files and fail if
-the disclosure is deleted.
-
----
+`tests/test_self_edit_guard.py` pins this section, so deleting the disclosure
+fails the suite.
 
 ## Tests
 
@@ -589,6 +493,6 @@ examples/content_factory/
 ├── tools/python/                   six tools, two of them guarded
 ├── tests/                          executable specs for the gate, staging, and dashboard
 ├── skills/blog-style/SKILL.md      house style, loaded by blog_writer
-├── backlog.md                      six seeded Omnigent features
+├── backlog.md                      six seeded content feature ideas
 └── artifacts/                      everything the factory makes
 ```

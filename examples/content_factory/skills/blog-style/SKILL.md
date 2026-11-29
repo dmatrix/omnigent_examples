@@ -19,12 +19,12 @@ Hard sourcing rules are factory policy. Voice and structure rules are Jules' sty
 ### Opening
 
 Every post starts with one of:
-- A **pithy coined phrase** you've invented that reframes the topic in an unexpected way
+- A **pithy coined phrase** you've invented that reframes the topic in an unexpected way yet true to the contents of the post
 - A **verified, correctly attributed quote** that directly relates to the thesis
 
-Place this as a **standalone line immediately after the title** — set it apart visually before the first paragraph begins. No "In this post, we'll explore…"
+Place this as a **standalone line immediately after the title** — set it apart visually before the first paragraph begins, in italic form. No "In this post, we'll explore…"
 
-**Never fabricate or misattribute quotes.** If a quote can't be verified, use a coined phrase. A sharp original line beats a dubious attribution every time.
+**Never fabricate or misattribute quotes.** If a quote can't be verified, use a coined phrase, derived from the content. A sharp original line beats a dubious attribution every time.
 
 Example coined phrase style:
 > *Trace review is where agent quality goes to hide.*
@@ -38,12 +38,13 @@ Example quote style:
 
 - **Second person throughout** — "you" and "your" in every section, including conceptual ones. Never "teams", "experts", "they", or "users" when you mean the reader.
 - **Peer-to-peer, not corporate.** Write like a knowledgeable engineer talking over coffee, not a whitepaper author.
-- **Real-world cost anchors.** At least one paragraph per section must ground the concept in what it costs: time, money, trust, a 3am page, a support queue, a refund bill.
+- **Real-world cost anchors.** At least one paragraph per section must ground the concept in what it costs: time, money, trust, inconvinience, a support queue, a refund bill.
 - **No AI slop.** Never use: "delve", "unlock", "unleash", "game-changer", "leverage" (as a verb), "it's worth noting", "in today's fast-paced world", "in conclusion".
 - **No em-dashes (—).** If you feel the urge, rewrite the sentence. Use a period, comma, or subordinate clause instead.
 - **No bullets or listicle structure** in prose sections — everything in flowing paragraphs unless a list is explicitly required.
 - **No passive-aggressive hedging** ("some might argue…"). Take a stance.
 - **No filler transitions** ("Moving on…", "Now let's talk about…").
+- **Active voice** Use as much as possible an active voice
 
 ---
 
@@ -54,7 +55,7 @@ Example quote style:
 After the topic sentence, vary the remaining sentences deliberately:
 1. **Simple** — one clause, direct
 2. **Compound** — two independent clauses joined by a conjunction
-3. **Complex-compound** — a dependent clause plus two independent ones
+3. **Complex-compound** — a dependent clause or dependent phrase or participle plus two independent ones
 
 Bad (monotone): "MLflow tracks your runs. It logs metrics. You can compare them later."
 
@@ -79,7 +80,7 @@ Optimised for Answer Engine Optimisation (AEO) and Generative Engine Optimisatio
 
 - **Write subheadings as questions a reader would actually ask**, or as a **concrete quotable claim** — not generic labels.
 - The passage under each heading must **answer that heading in its first two sentences**, standalone, without needing the rest of the post for context.
-- **At least one H2 must be a direct question** (ending with ?).
+- **At least one or two H2 must be a direct question** (ending with ?).
 - Weave in naturally: AI Observability, Evaluations/Evaluation, AI Ops/LLM Ops, MLflow.
 
 Good: "What Is AI Observability, and Why Does Evaluation Come First?"  
@@ -90,7 +91,7 @@ Bad: "Section 3: Monitoring"
 
 ### Closing Section
 
-- Label something other than "Conclusion" (e.g., "What this means for you", "Some takeaways for you", "In closing remarks")
+- Label something other than "Conclusion" (e.g., "What this means for you", "Some takeaways for you")
 - **Explicitly tie back to the opening coined phrase or quote** — close the loop
 - One concrete takeaway or next action
 - Synthesise, don't recap every section
@@ -133,7 +134,7 @@ Include Python snippets where showing the code is faster than describing it.
 - [ ] Word count 1400-2000?
 - [ ] Any code verified against official sources? If unverifiable, replaced with prose + doc link?
 - [ ] Are there any digarams added where necessary to show architecture, workflow or data flow
-- [ ] Make sure all hyperlinks are accessible and not broken
+- [ ] Make sure all hyperlinks are accessible and not brokeny
 
 ---
 
@@ -163,8 +164,8 @@ Default to REVISE over PASS when unsure.
 
 Short-form copy is derived **from a PASSed draft only**.
 
-**X thread.** 4–6 posts. First post stands alone and contains the most surprising true fact. No "a thread 🧵". At most one hashtag across the whole thread. Final post carries the link.
+**X thread.** 3–5 posts. First post stands alone and contains the most surprising true fact. No "a thread 🧵". At most one hashtag across the whole thread. Final post carries the link, with at least three relevant hashtags
 
-**LinkedIn.** 150–250 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause. No hashtag block.
+**LinkedIn.** 150–250 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause. At least three relevant hashtags
 
 Both must be checkable against the blog draft line by line. Any claim in short-form copy not in the draft is a REVISE on the social artifact.

@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="900" viewBox="0 0 1600 900" role="img" aria-labelledby="title desc">
+  <title id="title">Supervisor Async Delegation Cycle</title>
+  <desc id="desc">A four-step async delegation loop showing the content_factory supervisor sending work to blog_writer, continuing bookkeeping, reading the inbox, and attaching the returned draft artifact.</desc>
+  <defs>
+    <linearGradient id="bgGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1d2038"/><stop offset="1" stop-color="#1b2140"/></linearGradient>
+    <linearGradient id="supervisorGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2f86bf"/><stop offset="1" stop-color="#245f89"/></linearGradient>
+    <linearGradient id="writerGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ff9800"/><stop offset="1" stop-color="#f28a00"/></linearGradient>
+    <linearGradient id="stepGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#25567c"/><stop offset="1" stop-color="#1c4667"/></linearGradient>
+    <linearGradient id="artifactGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#1f8a54"/><stop offset="1" stop-color="#176842"/></linearGradient>
+    <pattern id="grid" width="160" height="160" patternUnits="userSpaceOnUse"><path d="M 160 0 L 0 0 0 160" fill="none" stroke="#3b3f60" stroke-width="1" opacity="0.28"/></pattern>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="160%"><feDropShadow dx="0" dy="10" stdDeviation="10" flood-color="#000000" flood-opacity="0.28"/></filter>
+    <marker id="arrowCyan" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#7fd7f6"/></marker>
+    <marker id="arrowGreen" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="5" markerHeight="5" orient="auto"><path d="M 0 1 L 10 5 L 0 9 z" fill="#33d17a"/></marker>
+  </defs>
+
+  <style>
+    /* Dash pattern stays a presentation attribute so static renderers (and any
+       exported PNG) show clean dashed connectors; only the offset animates. */
+    .flow      { animation: march     1.1s linear infinite; }
+    .flow-fine { animation: marchFine 0.7s linear infinite; }
+
+    /* Phase offsets make the delegation loop read as one sequence. */
+    .s1 { animation-delay:  0s;    }
+    .s2 { animation-delay: -0.15s; }
+    .s3 { animation-delay: -0.3s;  }
+    .s4 { animation-delay: -0.45s; }
+    .s5 { animation-delay: -0.6s;  }
+    .s6 { animation-delay: -0.75s; }
+
+    /* Offset must equal the dash period: 14+10=24, and 6+4=10 for the fine run. */
+    @keyframes march     { to { stroke-dashoffset: -24; } }
+    @keyframes marchFine { to { stroke-dashoffset: -10; } }
+
+    @media (prefers-reduced-motion: reduce) {
+      .flow, .flow-fine { animation: none; }
+    }
+  </style>
+  <rect width="1600" height="900" fill="url(#bgGrad)"/>
+  <rect width="1600" height="900" fill="url(#grid)"/>
+  <text x="800" y="72" text-anchor="middle" fill="#f4f7fb" font-size="48" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">Supervisor Async Delegation Cycle</text>
+  <text x="800" y="122" text-anchor="middle" fill="#7fd7f6" font-size="22" font-family="Inter, ui-sans-serif, system-ui, sans-serif">The supervisor delegates, keeps moving, then folds the result back into the active content cycle</text>
+  <g filter="url(#shadow)"><rect x="555" y="170" rx="22" ry="22" width="490" height="130" fill="url(#supervisorGrad)"/></g>
+  <text x="800" y="220" text-anchor="middle" fill="#f7fbff" font-size="33" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">content_factory</text>
+  <text x="800" y="256" text-anchor="middle" fill="#b9e4d2" font-size="19" font-family="Inter, ui-sans-serif, system-ui, sans-serif">supervisor · claude-sdk</text>
+  <text x="800" y="286" text-anchor="middle" fill="#ffd1c1" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">orchestrates the cycle, writes nothing directly</text>
+  <g filter="url(#shadow)"><rect x="110" y="360" rx="22" ry="22" width="430" height="145" fill="url(#writerGrad)"/></g>
+  <text x="325" y="415" text-anchor="middle" fill="#fffaf2" font-size="31" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">blog_writer</text>
+  <text x="325" y="452" text-anchor="middle" fill="#402300" font-size="19" font-family="Inter, ui-sans-serif, system-ui, sans-serif">Codex</text>
+  <text x="325" y="486" text-anchor="middle" fill="#fff4dc" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">researches and drafts the post</text>
+  <!-- Right-hand step column, shifted +25px so the connector into step 1 has room. -->
+  <g transform="translate(25,0)">
+  <g filter="url(#shadow)">
+    <rect x="1060" y="190" rx="18" ry="18" width="390" height="92" fill="url(#stepGrad)"/>
+    <rect x="1060" y="320" rx="18" ry="18" width="390" height="92" fill="url(#stepGrad)"/>
+    <rect x="1060" y="450" rx="18" ry="18" width="390" height="92" fill="url(#stepGrad)"/>
+    <rect x="1060" y="580" rx="18" ry="18" width="390" height="92" fill="url(#artifactGrad)"/>
+  </g>
+  <text x="1090" y="227" fill="#f5fbff" font-size="22" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">1. Send draft work</text>
+  <text x="1090" y="258" fill="#c8ebf7" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">supervisor dispatches the approved outline</text>
+  <text x="1090" y="357" fill="#f5fbff" font-size="22" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">2. Continue bookkeeping</text>
+  <text x="1090" y="388" fill="#c8ebf7" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">update backlog state and stage other artifacts</text>
+  <text x="1090" y="487" fill="#f5fbff" font-size="22" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">3. Read inbox</text>
+  <text x="1090" y="518" fill="#c8ebf7" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">collect completed sub-agent output when ready</text>
+  <text x="1090" y="617" fill="#f4fff8" font-size="22" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">4. Attach draft artifact</text>
+  <text x="1090" y="648" fill="#d5f5e4" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">fold the returned draft into the active cycle</text>
+  </g>
+  <g filter="url(#shadow)"><rect x="615" y="640" rx="18" ry="18" width="370" height="96" fill="url(#artifactGrad)"/></g>
+  <text x="800" y="680" text-anchor="middle" fill="#f4fff8" font-size="24" font-weight="700" font-family="Inter, ui-sans-serif, system-ui, sans-serif">draft artifact</text>
+  <text x="800" y="712" text-anchor="middle" fill="#d0f2df" font-size="18" font-family="ui-monospace, Menlo, Consolas, monospace">artifacts/drafts/{slug}.md</text>
+  <path class="flow s1" d="M 555 235 C 470 235, 430 285, 370 350" fill="none" stroke="#7fd7f6" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowCyan)"/>
+  <text x="436" y="260" fill="#7fd7f6" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">async dispatch</text>
+  <path class="flow-fine s2" d="M 1045 235 L 1085 235" fill="none" stroke="#7fd7f6" stroke-width="5" stroke-dasharray="6 4" marker-end="url(#arrowCyan)"/>
+  <path class="flow s3" d="M 1280 282 L 1280 320" fill="none" stroke="#7fd7f6" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowCyan)"/>
+  <path class="flow s4" d="M 1280 412 L 1280 450" fill="none" stroke="#7fd7f6" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowCyan)"/>
+  <path class="flow s5" d="M 1280 542 L 1280 580" fill="none" stroke="#33d17a" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowGreen)"/>
+  <path class="flow s3" d="M 540 432 C 690 432, 905 432, 1085 496" fill="none" stroke="#7fd7f6" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowCyan)"/>
+  <text x="705" y="412" fill="#7fd7f6" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">inbox receives completed draft</text>
+  <path class="flow s6" d="M 1085 626 C 1030 626, 980 640, 930 688" fill="none" stroke="#33d17a" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowGreen)"/>
+  <path class="flow s6" d="M 615 688 C 520 688, 455 640, 455 560 C 455 505, 505 445, 555 430" fill="none" stroke="#33d17a" stroke-width="5" stroke-dasharray="14 10" marker-end="url(#arrowGreen)"/>
+  <text x="484" y="602" fill="#33d17a" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">active cycle updated</text>
+  <text x="800" y="830" text-anchor="middle" fill="#8dd7f3" font-size="18" font-family="Inter, ui-sans-serif, system-ui, sans-serif">The key async property: the supervisor does not block on drafting; it keeps the workflow moving until the inbox delivers the finished artifact.</text>
+</svg>

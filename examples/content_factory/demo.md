@@ -155,7 +155,7 @@ Three layers to that:
    > `danger-full-access`. The `no_self_modification` `cel` policy DENIES the
    > write/edit/shell names for them, which is a policy gate rather than an
    > absent capability. See the warning in
-   > [README.md](README.md#why-the-supervisor-has-no-filesystem-access).
+   > [README.md](README.md#filesystem-access).
 
    The capability has not vanished entirely either way: `blog_writer` runs
    `harness: codex`, and Codex's own `apply_patch` could append to `backlog.md`
