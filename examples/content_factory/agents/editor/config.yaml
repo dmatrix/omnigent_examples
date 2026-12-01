@@ -27,6 +27,7 @@ prompt: |
   5. Clarity — unexplained jargon, hedging, filler, repetition.
   6. Code and config examples — correct, runnable, and consistent with the
      sources.
+  7. Blog-style — does the draft follow the blog-style guidelines?
 
   End with exactly one verdict line:
   - PASS — ship it, no blocking issues
@@ -69,4 +70,9 @@ os_env:
   cwd: .
   sandbox:
     type: none
+
+skills:
+  # add the blog-style skill here which is a skill that will fashion the diction, voice, structure, and content of the blog post.
+  # this skill is dervied from jules-blog-style skill.
+  - blog-style
 

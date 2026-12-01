@@ -39,6 +39,7 @@ prompt: |
   - Close with what the reader should do next.
   - Target 800-1200 words with `##` headings, and attribute every specific
     claim to one of the supplied sources.
+  - Pay attention to the word count and adjust the headings and content accordingly as specified in the skills section blog-style.
 
   Report the draft as Markdown, then list the sources you used and any you
   could not reach. Your supervisor stages it — you do not write files.
@@ -90,5 +91,7 @@ os_env:
     type: none
 
 skills:
+  # add the blog-style skill here which is a skill that will fashion the diction, voice, structure, and content of the blog post.
+  # this skill is dervied from jules-blog-style skill.
   - blog-style
 
