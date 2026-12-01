@@ -8,7 +8,7 @@
 
 ## Overview
 
-A **software factory** is a pipeline or workflow that produces artifacts continuously and unattended. The hard part isn't the producing — it's knowing which outputs the factory may ship on its own authority and which ones need a human. Get that line wrong in the cautious direction and the factory stalls on every trivial draft. Get it wrong in the other direction and it posts to your company's X account.
+A **software factory** is a pipeline or workflow that produces some artifacts continuously and unattended. The hard part isn't the producing — it's knowing which outputs the factory may ship on its own authority and which ones need a human. Get that line wrong in the cautious direction and the factory stalls on every trivial draft. Get it wrong in the other direction and it posts to your company's X account.
 
 This example draws that line explicitly, and puts it in one place: a **stateful contextual policy**.
 
@@ -23,7 +23,7 @@ On its first fresh run the supervisor **proposes** a daily [recurring schedule](
 
 The supervisor writes nothing. It owns the backlog state machine and delegates every word of content, so the cross-harness division of labour is visible in the transcript.
 
-### Two tiers of artifact
+### Two tiers of artifact: free and gated
 
 Everything the factory makes lands in `artifacts/`, and the tier decides whether a human is involved:
 
@@ -38,7 +38,7 @@ artifacts/dashboard.md                  ← free     current disk-derived dashbo
 (outbound post to X / LinkedIn)         ← GATED    post_social
 ```
 
-Drafting is cheap and reversible, so it is unattended. Publishing is neither, so it asks. **Within a cycle, steps 1–11 need no human at all — step 12 is the one that does, and step 13 only records what step 12 actually shipped.** (Setting up the schedule in the first place is also approval-gated; see [Continuous Operation](#continuous-operation).)
+Drafting is cheap and reversible, so it is unattended. Publishing is neither, so it asks. **Within a cycle, steps 1–11 [see cycle steps](#the-cycle-step-by-step) need no human at all — step 12 is the one that does, and step 13 only records what step 12 actually shipped.** (Setting up the schedule in the first place is also approval-gated; see [Continuous Operation](#continuous-operation).)
 
 ### Dashboard: native to chat, durable on disk
 
@@ -57,11 +57,11 @@ There is deliberately **no Start button.** Example agents have no configurable
 button surface, so starting a cycle is a chat message. The framework's native
 Approve/Reject card is the real review button at the publish gate.
 
-### Six tools
+### Six Pythohn tools 
 
 - `read_backlog` — pulls the next `READY` feature from `backlog.md`; its
-`include_artifacts=True` mode returns the entire file-order, disk-derived
-dashboard. Free.
+`include_artifacts=True` mode returns the entire file-order, disk-derived  
+dashboard. Free 
 - `update_backlog` — sets one entry to any valid backlog status (`READY`, `DRAFTED`, `EDITED`, `APPROVED`, `PUBLISHED`). It validates the value, not the transition — the intended progression comes from the supervisor prompt. The supervisor writes `DRAFTED` at step 5, `APPROVED` at step 8 and the terminal `PUBLISHED` at step 13, once publishing has actually succeeded. (`EDITED` is valid but unused.) **Free for every status except** `PUBLISHED`**,** which `publish_gate` R4 checks against what actually shipped — see [R4](#custom-policy-publish_gate).
 - `save_artifact` — stages an outline, draft, social post or cycle log. Free.
 - `read_artifact` — reads a staged artifact back from disk by `slug` and
@@ -77,10 +77,9 @@ The `editor` sub-agent carries one tool of its own, `read_local_file`, under
 ### Whole-backlog runs are not unattended
 
 A request to run all four ready entries has two intentional stopping points:
-the supervisor's `user_daily_cost_budget` asks at **$5.50** and again every
-$5 after that (hard cap $25.00), and four entries across three sub-agents can
-cross the first checkpoint; the publish
-ceiling permits only **five distinct articles per UTC day**, so a sixth cannot
+the supervisor's `user_daily_cost_budget` asks at **$5.50** and again every  
+$5 after that (hard cap $25.00), and four entries across three sub-agents can  
+cross the first checkpoint; the publish ceiling permits only **five distinct articles per UTC day**, so a sixth cannot
 ship that day. For a whole backlog, the honest option is to run steps 1–11 for every
 entry (stage everything), then publish one entry at a time. Do not expect an
 unattended end-to-end run.
@@ -99,6 +98,8 @@ cat examples/content_factory/backlog.md
 
 Four entries are `READY` — one of them deliberately thin, so a cycle will pick it up and it is designed to elicit a `REVISE` (the editor may also return `REJECT`). The other two sit mid-pipeline: `contextual-policies` is `APPROVED` and `mlflow-auto-issue-detection` is `DRAFTED`. `read_backlog` pulls `READY` only, so a cycle skips both.
 
+You can update or extend this backlog with your additional content features you want published.
+
 ---
 
 ## Run Locally
@@ -115,8 +116,7 @@ Four entries are `READY` — one of them deliberately thin, so a cycle will pick
 > PYTHONPATH=$(pwd) omnigent run examples/content_factory/ --server local --no-session
 > ```
 >
-> See "Custom policies do not run against a remote server" in the repo-root
-> `CLAUDE.md` for what a remote deployment would require.
+> See "Custom policies do not run against a remote server" in the repo-root `CLAUDE.md` for what a remote deployment would require.
 
 ### 1. Configure credentials (one-time)
 
@@ -151,10 +151,7 @@ will fail before the session starts:
 | `--server local` | overrides a remote default left behind by `omnigent login` |
 | `--no-session` | the only path that accepts an unregistered policy handler |
 
-Omitting `PYTHONPATH` gives you `ModuleNotFoundError: No module named 'examples'`;
-omitting `--no-session` gives you `handler ... is not a registered policy handler`.
-Because the session is always ephemeral here, every run starts with a fresh
-publish count and no memory of earlier cycles.
+Omitting `PYTHONPATH` gives you `ModuleNotFoundError: No module named 'examples'`; omitting `--no-session` gives you `handler ... is not a registered policy handler`. Because the session is always ephemeral here, every run starts with a fresh publish count and no memory of earlier cycles.
 
 Then ask it to run a cycle:
 
@@ -272,34 +269,34 @@ Four rules. R4 stands on its own — it is the only one that looks at a tool out
 2. **R3 — DENY** once `max_articles_per_cycle` (currently 5) **articles** have
 
    shipped this cycle. The unit is the article (a distinct backlog slug), not
-    the call — shipping one article takes three guarded calls, so counting calls
-    would stop the second article halfway.
+      the call — shipping one article takes three guarded calls, so counting calls
+      would stop the second article halfway.
 
-    The rule is **finish what you started, do not start a new one.** A slug
-    already in the cycle's shipped set is never refused, so no article is left
-    published with its social copy stranded. A new slug past the ceiling is
-    refused on its first call, and the ceiling holds until the next UTC day.
+      The rule is **finish what you started, do not start a new one.** A slug
+      already in the cycle's shipped set is never refused, so no article is left
+      published with its social copy stranded. A new slug past the ceiling is
+      refused on its first call, and the ceiling holds until the next UTC day.
 
-    Note it caps articles *started*, not shipping actions: an already-counted
-    slug can be re-published without the ceiling noticing. R2 is what holds
-    there, asking on every call.
+      Note it caps articles *started*, not shipping actions: an already-counted
+      slug can be re-published without the ceiling noticing. R2 is what holds
+      there, asking on every call.
 3. **R2 — ASK** any other `publish_content` or `post_social`, naming the slug and what is being shipped.
 4. **R4 — DENY** an `update_backlog(status="PUBLISHED")` write for an article
 
    this session did not watch fully ship: `publish_content` succeeded **and**
-    every social variant staged for it was posted. Always a DENY, never an ASK,
-    so no human joins the unattended path.
+      every social variant staged for it was posted. Always a DENY, never an ASK,
+      so no human joins the unattended path.
 
-    R4 exists because `PUBLISHED` is the one status that is not a description of
-    work but **a claim that the work finished** — and it is the column a
-    dashboard reads. Step 13 of the prompt orders it correctly, but a prompt is
-    not enforcement.
+      R4 exists because `PUBLISHED` is the one status that is not a description of
+      work but **a claim that the work finished** — and it is the column a
+      dashboard reads. Step 13 of the prompt orders it correctly, but a prompt is
+      not enforcement.
 
-    Half-shipped is the case that matters: a blog that published while its
-    staged social posts were skipped is what a naive "did anything ship?" check
-    waves through. Two limits — an article with no social variant staged counts
-    as complete once published, and R4 gates a tool call, so it says nothing
-    about an agent that edits `backlog.md` directly.
+      Half-shipped is the case that matters: a blog that published while its
+      staged social posts were skipped is what a naive "did anything ship?" check
+      waves through. Two limits — an article with no social variant staged counts
+      as complete once published, and R4 gates a tool call, so it says nothing
+      about an agent that edits `backlog.md` directly.
 
 ### What is and is not gated
 
@@ -410,12 +407,12 @@ are not Omnigent tools. Two things follow:
 1. **The sandbox does not stay read-only.** Because the agent is passed
 
    Omnigent-bridged tools, Codex upgrades its sandbox to `workspace-write`. The
-    bundle sits inside the workspace, so `agents/blog_writer/config.yaml` is
-    writable.
+      bundle sits inside the workspace, so `agents/blog_writer/config.yaml` is
+      writable.
 2. **No policy can gate it.** Codex's native calls arrive at Omnigent marked
 
    `internally_executed` — they have *already run*. A DENY would be a report
-    about a finished write, not a gate.
+      about a finished write, not a gate.
 
 Setting `disable_native_tools: true` removes the shell tool but not
 `apply_patch`, so the capability remains.

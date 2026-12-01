@@ -6,8 +6,19 @@
   - https://github.com/omnigent-ai/omnigent
   - https://github.com/dmatrix/omnigent_examples/tree/main/examples/content_factory
 
+## mlflow-auto-issue-detection
+- status: APPROVED
+- title: Scheduled Agent Work
+- summary: A common refrain among developers who are increasingly using coding agents is how to tackle large volume of traces? How can we unburden subject matter experts to plough through all the traces? The MLflow auto issue detection mitigates this by using agents to categorize issues and detect faulty patterns. Explain why this is important and how you can use MLflow to use it.
+
+- sources:
+  - https://github.com/mlflow/
+  - https://mlflow.org
+  - https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/
+  - https://youtu.be/W-9nijX6ekE?t=111
+
 ## contextual-policies
-- status: PUBLISHED
+- status: READY
 - title: How Omnigent's Contextual Policies Gate Data, Not Just Tools
 - summary: Omnigent policies can evaluate runtime context and return ALLOW, ASK, or DENY decisions. This lets an agent distinguish safe work from actions that require a human decision.
 - sources:
@@ -40,16 +51,6 @@
 - summary: Omnigent supports recurring scheduled tasks defined with an RRULE.
 - sources:
   - https://github.com/omnigent-ai/omnigent
-
-## mlflow-auto-issue-detection
-- status: PUBLISHED
-- title: Scheduled Agent Work
-- summary: A common refrain among developers who are increasingly using coding agents is how to tackle large volume of traces? How can we unburden subject matter experts to plough through all the traces? The MLflow auto issue detection mitigates this by using agents to categorize issues and detect faulty patterns. Explain why this is important and how you can use MLflow to use it.
-
-- sources:
-  - https://github.com/mlflow/
-  - https://mlflow.org
-  - https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/
 
 
 
