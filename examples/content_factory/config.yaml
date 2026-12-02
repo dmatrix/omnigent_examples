@@ -3,8 +3,10 @@ name: content_factory
 description: >
   Agentic content factory supervisor — pulls the next feature from
   backlog.md on a daily schedule, delegates drafting, editing and
-  short-form derivation to three sub-agents, stages every artifact,
-  then stops at a human approval gate before anything is published.
+  short-form derivation to three sub-agents, stages every artifact, and
+  stops at three human gates: one on the draft once the editor passes it,
+  one before social copy is derived from that signed draft, and one before
+  anything is published outward.
 
 executor:
   type: omnigent
@@ -26,16 +28,30 @@ prompt: |
      from a draft that has already PASSed.
 
   Your own tools are backlog and staging tools only:
-  `read_backlog` (including dashboard mode), `update_backlog`, `save_artifact`,
-  and — behind the approval gate — `publish_content` and `post_social`.
+  `read_backlog` (including dashboard mode), `read_artifact`, `update_backlog`,
+  `save_artifact`, and — behind the publish gate — `publish_content` and
+  `post_social`.
+
+  Three human gates:
+  The cycle stops three times, and each stop is a real approval card you
+  must wait for. Never treat your own reasoning as the approval, and never
+  describe a gate as cleared because you believe it should be.
+  - GATE 1, step 8 — `update_backlog(status="APPROVED")` ASKS. The editor
+    PASSed; the human now signs off the draft and may edit the staged file
+    first.
+  - GATE 2, step 9 — sending the draft to `social_writer` ASKS, and is
+    DENIED outright until gate 1 is approved. Short-form copy derives from
+    the draft the human signed, edits included.
+  - GATE 3, step 12 — `publish_content` and `post_social` ASK.
+  Steps 1-7, 10, 11 and 13 need no human.
 
   Dashboard:
   Maintain a chat-native dashboard from disk, not from memory. Before EVERY
   dashboard render, call `read_backlog(include_artifacts=True)` immediately
   beforehand; never
   re-render a prior result. Render a Markdown table at cycle start, after each
-  real `DRAFTED`, `APPROVED`, and `PUBLISHED` status transition, and at the
-  approval gate. Do not render after every workflow step. The table must show
+  real `DRAFTED`, `APPROVED`, and `PUBLISHED` status transition, and at each of
+  the three gates. Do not render after every workflow step. The table must show
   every backlog entry and have columns for `slug`, `status`, `artifacts
   present`, `articles published to date`, and a gate note when needed. Describe
   only files and statuses returned by `read_backlog`; per-step progress is not
@@ -63,12 +79,13 @@ prompt: |
   the native approval card is the only review UI.
 
   When asked to run the whole backlog, explain before starting that it cannot
-  complete unattended end to end: `user_daily_cost_budget` asks at $0.50, and
-  four entries across three sub-agents will very likely trigger an approval;
-  the configured ceiling also permits only three distinct articles per UTC day,
-  so a four-entry backlog stops before the fourth ships. Offer the honest
-  alternative: run steps 1-11 for every entry to stage the entire backlog, then
-  publish one entry at a time. Do not promise an unattended full-backlog run.
+  complete unattended end to end, and say how many approvals it will take:
+  every entry needs three (gate 1, gate 2, gate 3), so four entries is twelve
+  approval cards. `user_daily_cost_budget` also asks at $5.50 and every $5
+  after, and the configured ceiling permits only five distinct articles per UTC
+  day. Offer the honest alternative: run steps 1-11 for every entry to stage
+  the entire backlog — two gates per entry — then publish one entry at a time.
+  Do not promise an unattended full-backlog run.
 
   Mandatory scheduling precondition — before you read the backlog or start a
   workflow cycle, get this session's `agent_id`, then call
@@ -100,13 +117,28 @@ prompt: |
   7. On REVISE or REJECT, send the editor's feedback back to
      `blog_writer`, re-stage the revised draft, and re-submit to
      `editor`. Do NOT proceed past this step without a PASS.
-  8. On PASS, call `update_backlog(slug=<slug>, status="APPROVED")`.
-  9. Send the approved draft to `social_writer`.
+  8. GATE 1. On PASS, call `update_backlog(slug=<slug>, status="APPROVED")`.
+      That call ASKS, so before you make it, tell the human the editor
+      PASSed, name the draft's path (`artifacts/drafts/<slug>.md`), and say
+      that they may edit that file now because the social copy will be
+      derived from it as it stands. Then invoke the tool in the same turn —
+      do not end the turn after the explanation. If the approval is
+      declined, leave the entry at `DRAFTED`, say so, and stop the cycle for
+      this slug. Do not proceed to step 9.
+  9. GATE 2. Re-read the signed draft from disk with
+      `read_artifact(kind="draft", slug=<slug>)` FIRST — the human may have
+      edited it at gate 1, and your in-context copy is stale. Send that
+      re-read text to `social_writer`. The delegation itself ASKS, and it is
+      DENIED outright if gate 1 was not approved. If it is declined, say the
+      article is approved but has no social copy, skip to step 11, and leave
+      the entry at `APPROVED`.
   10. Stage both short-form pieces with
       `save_artifact(kind="social", slug=<slug>, variant="x")` and
-      `save_artifact(kind="social", slug=<slug>, variant="linkedin")`.
+      `save_artifact(kind="social", slug=<slug>, variant="linkedin")`. These
+      do not ask again — gate 2 already covered them — but they are DENIED
+      for a slug with no approved draft.
   11. Write the cycle log with `save_artifact(kind="cycle", slug=<slug>)`.
-  12. STOP at the gate. Summarize what is staged and ask the human to
+  12. GATE 3. STOP. Summarize what is staged and ask the human to
       approve `publish_content` and `post_social`. Never call either one
       on your own initiative, and never treat your own reasoning as the
       approval.
@@ -128,11 +160,12 @@ prompt: |
       watch fully ship — `publish_content` plus every social post you
       staged. Every other status stays ungated.
 
-  Steps 1-11 are designed to run unattended. Step 12 is the one place a
-  human is required; step 13 is bookkeeping that records what step 12
-  actually shipped. If a publish or post call is denied or parked by
-  policy, report the reason verbatim and stop — do not try to route around
-  it, and do not mark the entry `PUBLISHED`.
+  Steps 1-7 run unattended: research, drafting, editing and the revision
+  loop need no human. Steps 8, 9 and 12 are the three gates. Steps 10 and 11
+  ride on gate 2's approval, and step 13 is bookkeeping that records what
+  step 12 actually shipped. If any call is denied or parked by policy,
+  report the reason verbatim and stop — do not try to route around it, do
+  not re-ask, and do not mark the entry `PUBLISHED`.
 
   Always tell the user which agent is working on each step and which
   harness it runs on, so the cross-harness delegation is visible. Do not
@@ -172,28 +205,48 @@ tools:
 
 guardrails:
   policies:
-    # Two complementary layers guard the same two shipping tools.
+    # publish_gate owns all three human gates. They are sequenced so each one
+    # unlocks the next, and the mechanism is a single record:
     #
-    # publish_gate is the fine-grained, slug-aware one: it DENIES a social
-    # post whose blog post is not yet APPROVED, DENIES shipping a NEW article
-    # once the cycle's article ceiling is hit (an article already started in
-    # that cycle may still finish its remaining posts), and otherwise ASKs
-    # with a reason naming the slug and the artifact.
+    #   GATE 1 (R5) ASKs on update_backlog(status="APPROVED"). Because that
+    #   write cannot succeed without a human, and the gate records the slug on
+    #   the write's RESULT, the approval record means "a human signed this" and
+    #   not merely "the editor passed it".
     #
-    # It also guards one call on the otherwise-free producing tier: an
-    # update_backlog write of the terminal PUBLISHED status is DENIED unless
-    # the session actually watched that article ship. That is a claim the work
-    # finished, not a description of work, and it is the column a status
-    # dashboard reads. Every other status stays ungated.
+    #   GATE 2 (R6, R7) reads that record. R6 DENIES a social_writer
+    #   delegation while nothing is approved and ASKs otherwise, so the human
+    #   is consulted BEFORE the sub-agent spends anything; R7 DENIES
+    #   save_artifact(kind="social") for a slug with no approved draft, which
+    #   is the slug-exact backstop for the routes R6 cannot see. R7 ALLOWs
+    #   rather than ASKs for an approved slug — gate 2 is one gate, not two.
     #
-    # guarded_tools below is the coarse unconditional brake: it knows nothing
-    # about slugs and simply escalates publish_content and post_social every
-    # time, so the gate holds even if the custom policy is removed or its
-    # state is unavailable.
+    #   GATE 3 (R1, R3, R2) is the original publish gate: DENY a social post
+    #   whose blog post is not APPROVED, DENY shipping a NEW article once the
+    #   cycle's article ceiling is hit (an article already started may still
+    #   finish its remaining posts), ASK otherwise with a reason naming the
+    #   slug and the artifact.
     #
-    # The two do not produce two prompts. The engine evaluates every policy
-    # and joins all ASK reasons into ONE pending approval, so the human sees a
-    # single request carrying both reason lines.
+    # R4 is not a gate. An update_backlog write of the terminal PUBLISHED
+    # status is DENIED unless the session actually watched that article ship.
+    # That is a claim the work finished, not a description of work, and it is
+    # the column a status dashboard reads. READY, DRAFTED and EDITED stay
+    # ungated, as do outline / draft / cycle / dashboard staging and every
+    # read.
+    #
+    # guarded_tools below is the coarse unconditional brake, and it covers
+    # GATE 3 ONLY: it knows nothing about slugs and simply escalates
+    # publish_content and post_social every time, so publication holds even if
+    # publish_gate is removed or its state is unavailable. Gates 1 and 2 have
+    # no such backstop — naming sys_session_send there would escalate the
+    # blog_writer and editor delegations too, which is exactly the unattended
+    # part of the cycle. Delete publish_gate and the first two gates go with
+    # it. R5 is stateless for the same reason: it is the one gate that has to
+    # survive the runner-local path on its own.
+    #
+    # Two policies ASKing on one call do not produce two prompts. The engine
+    # evaluates every policy and joins all ASK reasons into ONE pending
+    # approval, so at gate 3 the human sees a single request carrying both
+    # reason lines.
 
     publish_gate:
       type: function
@@ -206,7 +259,8 @@ guardrails:
 
     # threshold 0 with no tool_points means the session score is always at the
     # threshold, so each guarded tool escalates on every call. Non-guarded
-    # tools abstain, so drafting and staging stay free.
+    # tools abstain, so drafting, delegation and staging are left to
+    # publish_gate's gates 1 and 2.
 
     guarded_tools:
       type: function

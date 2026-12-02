@@ -1,7 +1,8 @@
 """Executable spec for ``policies/publish_gate.py``.
 
-Four interacting rules over two differently-scoped pieces of session state is
-more than a reader can verify by eye, so the behaviour is pinned here.
+Seven interacting rules — three human gates, plus R4's completion check —
+over two differently-scoped pieces of session state is more than a reader can
+verify by eye, so the behaviour is pinned here.
 
 Run it either way::
 
@@ -120,8 +121,26 @@ class Session:
 
     # -- convenience flows ------------------------------------------------
 
+    def gate1(self, slug: str) -> dict[str, object]:
+        """Step 8's gating decision: gate 1's ASK on the APPROVED write."""
+        return self.call("update_backlog", slug=slug, status="APPROVED")
+
+    def derive_social(self, slug: str = "", **overrides: object) -> dict[str, object]:
+        """Step 9's gating decision: gate 2's rule on the social delegation."""
+        arguments: dict[str, object] = {
+            "agent": "social_writer",
+            "title": f"social copy {slug}".strip(),
+            "args": {"brief": f"derive an X thread and a LinkedIn post for {slug}"},
+        }
+        arguments.update(overrides)
+        return self.call("sys_session_send", **arguments)
+
+    def stage_social_call(self, slug: str, variant: str = "x") -> dict[str, object]:
+        """Step 10's gating decision: gate 2's slug-exact backstop."""
+        return self.call("save_artifact", kind="social", slug=slug, variant=variant)
+
     def approve(self, slug: str) -> None:
-        """Step 8: the editor PASSed, so the entry reaches APPROVED."""
+        """Step 8 having been approved at gate 1: the entry reaches APPROVED."""
         self.result(
             "update_backlog",
             {"slug": slug, "old_status": "DRAFTED", "new_status": "APPROVED"},
@@ -130,7 +149,7 @@ class Session:
         )
 
     def stage_social(self, slug: str, *variants: str) -> None:
-        """Step 10: stage the short-form copy. Ungated; only observed."""
+        """Step 10: stage the short-form copy, and observe what was staged."""
         for variant in variants:
             self.result(
                 "save_artifact",
@@ -313,7 +332,7 @@ def test_runner_local_path_defers_both_stateful_shipping_rules():
 # ══ the ungated tier ═══════════════════════════════════════════════════════
 
 
-def test_read_backlog_and_save_artifact_are_never_gated():
+def test_the_producing_tier_is_never_gated():
     at_ceiling = Session()
     for slug in ("a1", "a2", "a3"):
         at_ceiling.ship(slug, "x")
@@ -321,23 +340,25 @@ def test_read_backlog_and_save_artifact_are_never_gated():
         for state in ({}, at_ceiling.state):
             s = Session(context)
             s.state = dict(state)
-            for tool in ("read_backlog", "save_artifact"):
+            for tool in ("read_backlog", "read_artifact"):
                 assert s.call(tool, slug="whatever", status="PUBLISHED") == {"result": "ALLOW"}
 
 
-def test_update_backlog_is_free_for_every_status_except_published():
+def test_update_backlog_is_free_for_every_work_in_progress_status():
     s = Session()
-    for status in ("READY", "DRAFTED", "EDITED", "APPROVED"):
+    for status in ("READY", "DRAFTED", "EDITED"):
         assert s.call("update_backlog", slug="never-shipped", status=status) == {
             "result": "ALLOW"
         }, status
-    # Only the terminal claim is checked.
+    # The two interesting statuses, for opposite reasons: APPROVED is a
+    # decision (gate 1), PUBLISHED is a claim (R4).
+    assert s.gate1("never-shipped")["result"] == "ASK"
     assert s.mark_published("never-shipped")["result"] == "DENY"
 
 
-def test_non_terminal_backlog_statuses_are_free_on_the_runner_local_path():
+def test_work_in_progress_statuses_are_free_on_the_runner_local_path():
     local = Session(RUNNER_LOCAL)
-    for status in ("READY", "DRAFTED", "EDITED", "APPROVED"):
+    for status in ("READY", "DRAFTED", "EDITED"):
         assert local.call("update_backlog", slug="runner-local", status=status) == {
             "result": "ALLOW"
         }, status
@@ -468,7 +489,7 @@ def test_the_two_state_scopes_stay_separate():
 
 def test_an_approved_write_still_registers_with_r4_present():
     s = Session()
-    assert s.call("update_backlog", slug="quebec", status="APPROVED") == {"result": "ALLOW"}
+    assert s.gate1("quebec")["result"] == "ASK"
     s.approve("quebec")
     assert s.approved() == ["quebec"]
     assert s.call("post_social", slug="quebec", channel="x")["result"] == "ASK"
@@ -501,6 +522,230 @@ def test_a_published_write_neither_removes_nor_forges_an_approval():
     assert fresh.call("post_social", slug="sierra", channel="x")["result"] == "DENY"
 
 
+# ══ GATE 1 — R5, the draft needs a human signature ════════════════════════
+
+
+def test_gate1_asks_on_the_approved_write():
+    s = Session()
+    decision = s.gate1("tango")
+    assert decision["result"] == "ASK"
+    # The reason has to tell the human WHERE to edit, because gate 2 derives
+    # social copy from that file as it stands.
+    assert "artifacts/drafts/tango.md" in decision["reason"]
+    assert "tango" in decision["reason"]
+
+
+def test_gate1_is_stateless_so_it_survives_the_runner_local_path():
+    # R5 is the only gate with no coarse builtin behind it: guarded_tools
+    # names publish_content and post_social only. A stateful R5 would defer
+    # locally and leave gate 1 missing entirely.
+    local = Session(RUNNER_LOCAL)
+    assert local.gate1("uniform")["result"] == "ASK"
+
+
+def test_gate1_asks_again_for_a_slug_already_approved():
+    # Deliberate: re-signing something already signed is harmless, and the
+    # alternative failure — a second cycle inheriting the first signature —
+    # is not.
+    s = Session()
+    s.approve("victor")
+    assert s.gate1("victor")["result"] == "ASK"
+
+
+def test_a_declined_gate1_records_nothing_and_blocks_both_later_gates():
+    # The engine withholds state_updates from a call that was not approved,
+    # which Session._apply mirrors. So a declined gate 1 never reaches a
+    # tool_result and the approval record stays empty.
+    s = Session()
+    assert s.gate1("whiskey")["result"] == "ASK"
+    assert s.approved() == []
+    assert s.derive_social("whiskey")["result"] == "DENY"
+    assert s.stage_social_call("whiskey")["result"] == "DENY"
+    assert s.call("post_social", slug="whiskey", channel="x")["result"] == "DENY"
+
+
+# ══ GATE 2 — R6, social copy is derived from the signed draft ═════════════
+
+
+def test_gate2_denies_derivation_before_any_draft_is_approved():
+    s = Session()
+    decision = s.derive_social("xray")
+    assert decision["result"] == "DENY"
+    assert "human-approved" in decision["reason"]
+
+
+def test_gate2_asks_once_a_draft_is_human_approved():
+    s = Session()
+    s.approve("yankee")
+    decision = s.derive_social("yankee")
+    assert decision["result"] == "ASK"
+    # Named from the payload, since sys_session_send has no slug parameter.
+    assert "'yankee'" in decision["reason"]
+
+
+def test_gate2_still_asks_when_the_payload_names_no_known_slug():
+    s = Session()
+    s.approve("zulu")
+    decision = s.derive_social(title="social copy", args={"brief": "do the thing"})
+    assert decision["result"] == "ASK"
+    assert "an approved draft" in decision["reason"]
+
+
+def test_gate2_leaves_the_drafting_and_editing_delegations_free():
+    s = Session()
+    for agent in ("blog_writer", "editor"):
+        assert s.derive_social("alpha", agent=agent) == {"result": "ALLOW"}
+
+
+def test_gate2_asks_on_the_runner_local_path_with_no_state():
+    # The DENY is stateful and defers; the ASK is stateless and remains. Gate
+    # 2 loses its precision locally, not its existence.
+    local = Session(RUNNER_LOCAL)
+    assert local.derive_social("bravo")["result"] == "ASK"
+
+
+def test_a_session_id_send_is_not_seen_by_gate2():
+    # Documented hole: continuing an already-open social_writer session
+    # carries no agent name. R7 is what catches the output of such a turn.
+    s = Session()
+    assert s.derive_social(agent=None, session_id="sess-1") == {"result": "ALLOW"}
+
+
+# ══ GATE 2 — R7, the slug-exact backstop on staging ═══════════════════════
+
+
+def test_r7_denies_staging_social_copy_for_an_unapproved_slug():
+    s = Session()
+    s.approve("charlie")
+    decision = s.stage_social_call("delta")  # a DIFFERENT slug
+    assert decision["result"] == "DENY"
+    assert "delta" in decision["reason"]
+
+
+def test_r7_allows_staging_without_a_second_prompt():
+    # Gate 2 is one gate, not two: the human answered R6 already, so staging
+    # each variant must not ask again.
+    s = Session()
+    s.approve("echo")
+    for variant in ("x", "linkedin"):
+        assert s.stage_social_call("echo", variant) == {"result": "ALLOW"}
+
+
+def test_r7_leaves_every_other_artifact_kind_free():
+    s = Session()  # nothing approved at all
+    for kind in ("outline", "draft", "cycle", "dashboard"):
+        assert s.call("save_artifact", kind=kind, slug="foxtrot") == {"result": "ALLOW"}
+
+
+def test_r7_defers_on_the_runner_local_path():
+    local = Session(RUNNER_LOCAL)
+    assert local.stage_social_call("golf") == {"result": "ALLOW"}
+
+
+# ══ the three gates in workflow order ══════════════════════════════════════
+
+
+def test_the_three_gates_fire_in_order_and_each_unlocks_the_next():
+    s = Session()
+    slug = "hotel"
+
+    # Steps 1-7 are unattended: outline, draft, DRAFTED, editor verdict.
+    assert s.call("save_artifact", kind="outline", slug=slug) == {"result": "ALLOW"}
+    assert s.call("save_artifact", kind="draft", slug=slug) == {"result": "ALLOW"}
+    assert s.call("update_backlog", slug=slug, status="DRAFTED") == {"result": "ALLOW"}
+    assert s.derive_social(slug, agent="editor") == {"result": "ALLOW"}
+
+    # Before gate 1, both later gates are shut.
+    assert s.derive_social(slug)["result"] == "DENY"
+    assert s.stage_social_call(slug)["result"] == "DENY"
+    assert s.call("post_social", slug=slug, channel="x")["result"] == "DENY"
+
+    # GATE 1.
+    assert s.gate1(slug)["result"] == "ASK"
+    s.approve(slug)
+
+    # GATE 2 now asks rather than refusing, and staging follows silently.
+    assert s.derive_social(slug)["result"] == "ASK"
+    assert s.stage_social_call(slug) == {"result": "ALLOW"}
+    s.stage_social(slug, "x", "linkedin")
+    assert s.call("save_artifact", kind="cycle", slug=slug) == {"result": "ALLOW"}
+
+    # GATE 3.
+    assert s.call("publish_content", slug=slug)["result"] == "ASK"
+    assert s.call("post_social", slug=slug, channel="x")["result"] == "ASK"
+
+    # R4 still refuses the terminal claim until everything has shipped.
+    assert s.mark_published(slug)["result"] == "DENY"
+    s.publish(slug)
+    s.post(slug, "x")
+    assert s.mark_published(slug)["result"] == "DENY"  # linkedin outstanding
+    s.post(slug, "linkedin")
+    assert s.mark_published(slug) == {"result": "ALLOW"}
+
+
+# ══ the tool's vocabulary and the gate's routing must agree ═══════════
+
+
+def _tool_valid_statuses() -> tuple[str, ...]:
+    """Read ``VALID_STATUSES`` out of the tool source without importing it.
+
+    ``tools/python/update_backlog.py`` imports ``omnigent_client.tools`` at
+    module level, which a bare checkout does not have. The literal is parsed
+    instead, so this invariant holds with or without Omnigent installed.
+    """
+    import ast
+
+    tool_source = (EXAMPLE_ROOT / "tools" / "python" / "update_backlog.py").read_text(
+        encoding="utf-8"
+    )
+    for node in ast.parse(tool_source).body:
+        if isinstance(node, ast.Assign) and any(
+            isinstance(t, ast.Name) and t.id == "VALID_STATUSES" for t in node.targets
+        ):
+            return tuple(ast.literal_eval(node.value))
+    raise AssertionError("VALID_STATUSES not found in update_backlog.py")
+
+
+def test_every_status_the_tool_accepts_has_a_deliberate_verdict():
+    """A new backlog status must not quietly arrive ungated.
+
+    The tool decides what statuses exist; the gate decides which ones mean
+    something. Adding one to ``VALID_STATUSES`` without deciding its verdict
+    here is exactly how a gate gets bypassed by accident, so the two files are
+    pinned to each other.
+    """
+    expected = {
+        "READY": "ALLOW",  # the first state an entry can be in
+        "DRAFTED": "ALLOW",
+        "EDITED": "ALLOW",
+        "APPROVED": "ASK",  # gate 1
+        "PUBLISHED": "DENY",  # R4, for a session that watched nothing ship
+    }
+    statuses = _tool_valid_statuses()
+    assert set(statuses) == set(expected), (
+        f"update_backlog accepts {sorted(statuses)} but this test knows about "
+        f"{sorted(expected)}. Decide the new status's verdict rather than "
+        f"deleting this assertion."
+    )
+    for status, verdict in expected.items():
+        s = Session()
+        decision = s.call("update_backlog", slug="whatever", status=status)
+        assert decision["result"] == verdict, (status, decision)
+
+
+def test_the_status_vocabulary_stays_closed():
+    """``READY`` is the first state; there is no pre-READY parking status.
+
+    ``DRAFT`` specifically must stay out: it is one character from ``DRAFTED``
+    and would mean the opposite thing, so accepting it would turn a typo in
+    the supervisor's step-5 write into a successful write. An entry you do not
+    want drafted yet simply is not ``READY``.
+    """
+    statuses = _tool_valid_statuses()
+    assert statuses[0] == "READY", statuses
+    assert "DRAFT" not in statuses, statuses
+
+
 # ══ the config still binds after the rename ═══════════════════════════════
 
 
@@ -516,7 +761,7 @@ def test_config_yaml_binds_the_renamed_argument():
     policy = config["guardrails"]["policies"]["publish_gate"]["function"]
     assert policy["path"].endswith("publish_gate.publish_gate")
     arguments = policy["arguments"]
-    assert arguments == {"max_articles_per_cycle": 3}
+    assert arguments == {"max_articles_per_cycle": 5}
     # The arguments are bound to the factory signature, so a stale name here
     # would be a TypeError at agent load time.
     inspect.signature(pg.publish_gate).bind(**arguments)

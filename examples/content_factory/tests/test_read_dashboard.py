@@ -505,7 +505,7 @@ def test_ceiling_is_omitted_for_a_tab_indented_config():
 def test_ceiling_is_read_from_the_real_shipped_config():
     """The parser and the config this example actually ships must agree."""
     from_disk = _article_ceiling_of_shipped_config()
-    assert from_disk == 3, f"shipped config.yaml yields {from_disk!r}, expected 3"
+    assert from_disk == 5, f"shipped config.yaml yields {from_disk!r}, expected 5"
 
 
 def test_dashboard_backlog_read_error_is_returned():

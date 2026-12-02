@@ -1,16 +1,35 @@
 """Custom policy: the content factory's publish gate.
 
-Unattended cycles produce freely: ``read_backlog`` and ``save_artifact`` are
-never gated, and neither is ``update_backlog`` for any status that describes
-work in progress. Shipping is different. ``publish_content`` and
-``post_social`` face three rules (R1, R3, R2), and a fourth rule R4 checks the
-one ``update_backlog`` call that is not a description of work but a *claim that
-the work finished*: the terminal ``PUBLISHED`` status.
+THREE HUMAN GATES, in workflow order:
 
-So the tiers are still "produce freely, ship under supervision" — R4 does not
-gate any work, it only refuses to record a completion that did not happen, and
-it does so with a DENY rather than an ASK, so no human is ever added to the
-unattended path.
+1. **Gate 1 — the draft (R5).** ASK on ``update_backlog(status="APPROVED")``.
+   The editor has returned PASS; this is where a human reads the staged draft,
+   applies any edits of their own to it, and signs off. Approving that write is
+   the signature.
+2. **Gate 2 — social derivation (R6, R7).** Short-form copy is derived from
+   the draft *as the human left it*, so it may not be generated before gate 1.
+   R6 gates the ``social_writer`` delegation: DENY when no draft in this
+   session is human-approved, ASK otherwise. R7 is the slug-exact backstop on
+   ``save_artifact(kind="social")``, so skipping the delegation does not route
+   around gate 1.
+3. **Gate 3 — shipping (R1, R3, R2).** ``publish_content`` and ``post_social``
+   face the original three rules.
+
+Everything before gate 1 still produces freely: ``read_backlog``,
+``read_artifact``, outline/draft/cycle staging and every ``update_backlog``
+status other than ``APPROVED`` and ``PUBLISHED`` run with no human at all.
+
+R4 is the odd rule out — not a gate. It checks the one ``update_backlog`` call
+that is not a description of work but a *claim that the work finished*: the
+terminal ``PUBLISHED`` status. It answers DENY or ALLOW, never ASK, so it adds
+no human to the path.
+
+The ordering is what makes gates 1 and 2 interlock. Because R5 ASKs on the
+``APPROVED`` write, that write cannot succeed without a human, and the
+``_publish_gate_approved_slugs`` record is written on its *result*. So a slug
+in that record is not merely "the editor passed it" — it is "a human signed
+it off". R6, R7 and R1 all read the same record, which is why gate 2 and
+gate 3 inherit gate 1's signature for free.
 
 All cross-turn state lives in ``session_state``, mutated only through
 ``state_updates``, under two deliberately separate scopes:
@@ -55,6 +74,12 @@ _PUBLISH_CONTENT = "publish_content"
 _POST_SOCIAL = "post_social"
 _UPDATE_BACKLOG = "update_backlog"
 _SAVE_ARTIFACT = "save_artifact"
+# Delegation to a sub-agent is a tool call like any other: the harness-native
+# Task/subagent tool is not used, so ``social_writer`` is reached through
+# ``sys_session_send(agent="social_writer", ...)``. That makes gate 2 gateable
+# BEFORE the sub-agent runs, rather than after its tokens are spent.
+_SESSION_SEND = "sys_session_send"
+_SOCIAL_WRITER = "social_writer"
 _GUARDED_TOOLS = frozenset({_PUBLISH_CONTENT, _POST_SOCIAL})
 _APPROVED_STATUS = "APPROVED"
 _PUBLISHED_STATUS = "PUBLISHED"
@@ -278,12 +303,10 @@ def _decide_published_claim(
     one delegation hop from a direct ``backlog.md`` edit. R4 raises the floor
     on careless optimism; it does not stop a determined agent.
     """
-    status = str(args.get("status", "")).strip().upper()
-    # Every other status describes work in progress and stays free: READY,
-    # DRAFTED, EDITED and APPROVED are never gated on any path.
-    if status != _PUBLISHED_STATUS:
-        return _ALLOW
-
+    # Routing by status is _decide_backlog_write's job, so by the time R4 runs
+    # the status IS PUBLISHED. READY, DRAFTED and EDITED never reach here at
+    # all; APPROVED goes to gate 1 (R5) instead.
+    #
     # Stateful, so it defers on the runner-local path exactly as R1 and R3 do
     # — a rule that DENIED on permanently-absent state would fail every
     # PUBLISHED write there. Note the honest cost, which R1 does not pay:
@@ -309,18 +332,236 @@ def _decide_published_claim(
     }
 
 
+def _decide_draft_approval(
+    args: dict[str, Any],
+) -> PolicyResponse:  # type: ignore[explicit-any]
+    """R5 — GATE 1. ASK before recording a draft as ``APPROVED``.
+
+    The editor's PASS is a machine verdict, and until now it flowed straight
+    into the backlog: step 8 wrote ``APPROVED`` unattended, and R1 read that
+    write as the warrant for everything downstream. One model's opinion was
+    therefore the only thing standing between a draft and an outbound post.
+
+    R5 puts a human in that position instead. The ``APPROVED`` write is a good
+    place for it because it is already the workflow's hinge — the thing R1,
+    R6 and R7 all key on — so one ASK here governs every later rule without
+    any of them needing to know a human was involved.
+
+    Deliberately STATELESS, unlike every other stateful rule in this module.
+    Two consequences, both wanted:
+
+    - it fires identically on the runner-local path, where ``session_state``
+      is permanently empty. Gate 1 is the one gate with no coarse builtin
+      behind it (``guarded_tools`` names only the two shipping tools), so a
+      rule that deferred locally would leave gate 1 missing entirely there.
+    - a repeated ``APPROVED`` write for a slug already approved ASKs again.
+      Harmless — re-signing something you already signed — and much better
+      than the alternative failure, which is a second cycle for the same slug
+      quietly inheriting the first cycle's signature.
+
+    The reason text names the staged draft path on purpose: the human's edits
+    go into that file, and gate 2 derives social copy from the file as it
+    stands. Approving without reading it is possible, as with any ASK; the
+    point is that the factory cannot proceed without someone choosing to.
+    """
+    slug = str(args.get("slug", "")).strip() or "(no slug given)"
+    return {
+        "result": "ASK",
+        "reason": (
+            f"The editor returned PASS for '{slug}', and recording it as "
+            f"{_APPROVED_STATUS} is this factory's first human gate — the "
+            f"signature that says this draft is the one you want. The draft is "
+            f"staged at artifacts/drafts/{slug}.md: read it now and apply any "
+            f"edits of your own to that file, because the social copy is "
+            f"derived from it as it stands when you approve. Nothing is "
+            f"published by this call. Approve '{slug}' as {_APPROVED_STATUS}?"
+        ),
+    }
+
+
+def _send_target_agent(
+    args: dict[str, Any],
+) -> str:  # type: ignore[explicit-any]
+    """The sub-agent a ``sys_session_send`` call is addressed to.
+
+    Named mode passes ``agent``; ``session_id`` mode continues an existing
+    child and carries no agent name, which reads as "" here and so is not
+    gated. That is a real hole in gate 2 and is documented as one: a social
+    derivation could be driven as a follow-up turn on an already-open
+    ``social_writer`` session. R7 is what catches the output of such a turn.
+    """
+    value = args.get("agent")
+    return str(value).strip() if isinstance(value, str) else ""
+
+
+def _mentioned_approved_slugs(
+    args: dict[str, Any], approved: list[str]
+) -> list[str]:  # type: ignore[explicit-any]
+    """Which human-approved slugs this delegation payload mentions.
+
+    ``sys_session_send`` has no ``slug`` parameter — the backlog entry is
+    prose inside ``args``/``title`` — so there is nothing to match exactly
+    against. This searches the serialized payload for slugs already known to
+    be approved, which is enough to NAME the subject in the ASK reason and is
+    never used to grant anything: R6 asks either way, and the slug-exact
+    decision belongs to R7.
+    """
+    try:
+        text = json.dumps(args, default=str).lower()
+    except (TypeError, ValueError):
+        text = str(args).lower()
+    return [slug for slug in approved if slug and slug.lower() in text]
+
+
+def _derivation_subject(named: list[str]) -> str:
+    """Name what a social derivation appears to be about, for R6's reason."""
+    if not named:
+        return "an approved draft"
+    if len(named) == 1:
+        return f"'{named[0]}'"
+    return "the approved drafts " + ", ".join(f"'{slug}'" for slug in named)
+
+
+def _decide_social_derivation(
+    event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
+) -> PolicyResponse:  # type: ignore[explicit-any]
+    """R6 — GATE 2. Gate the ``social_writer`` delegation itself.
+
+    Short-form copy is a derivative of the long-form draft, so it must be
+    derived from the version the human signed off — including edits they made
+    to the staged file at gate 1. That ordering is the whole rule.
+
+    It bites on the delegation rather than on the resulting artifact so the
+    human is asked BEFORE a sub-agent spends anything. Delegations to
+    ``blog_writer`` and ``editor`` are untouched: drafting and reviewing are
+    the unattended part of the cycle.
+
+    DENY when nothing is approved, ASK otherwise. The DENY is stateful and so
+    defers on the runner-local path, exactly as R1/R3/R4 do; the ASK is
+    stateless and fires on both paths, so gate 2 never disappears entirely —
+    it only loses its precision.
+
+    Why the DENY is coarse ("no approved draft at all") rather than slug-exact:
+    see ``_mentioned_approved_slugs``. Being slug-exact here would mean
+    guessing a slug out of prose and refusing on the guess, which turns a
+    parsing miss into a blocked cycle. R7 does the exact check where there is
+    an exact ``slug`` argument to do it on.
+    """
+    if _send_target_agent(args) != _SOCIAL_WRITER:
+        return _ALLOW
+
+    named: list[str] = []
+    if _state_available(event):
+        approved = _approved_slugs(state)
+        if not approved:
+            return {
+                "result": "DENY",
+                "reason": (
+                    f"Deriving social copy is denied: no draft has been "
+                    f"human-approved in this session, so there is no signed-off "
+                    f"long-form post for short-form copy to be derived from. "
+                    f"Get a PASS from the editor, then approve the "
+                    f"{_APPROVED_STATUS} backlog write (gate 1) and try again."
+                ),
+            }
+        named = _mentioned_approved_slugs(args, approved)
+
+    return {
+        "result": "ASK",
+        "reason": (
+            f"The factory is about to send {_derivation_subject(named)} to "
+            f"social_writer to derive an X thread and a LinkedIn post. This is "
+            f"gate 2: the copy is derived from the draft as it stands on disk "
+            f"right now, so approve once you have finished editing it. Nothing "
+            f"is posted outward by this call — the short-form pieces are "
+            f"staged, and shipping asks again. Derive social copy now?"
+        ),
+    }
+
+
+def _decide_social_staging(
+    event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
+) -> PolicyResponse:  # type: ignore[explicit-any]
+    """R7 — GATE 2's backstop. DENY staging social copy for an unapproved slug.
+
+    R6 gates the normal route to social copy. This gates the *artifact*, and
+    it is slug-exact because ``save_artifact`` takes a ``slug``. It covers the
+    cases R6 structurally cannot: a ``session_id``-mode send to an already-open
+    ``social_writer`` session, and a supervisor that writes the copy itself in
+    violation of its own prompt.
+
+    ALLOW, not ASK, for an approved slug. Gate 2 is one gate, not two: the
+    human already answered R6, and asking again per staged variant would turn
+    one article's social copy into three prompts.
+
+    Every other ``save_artifact`` kind — outline, draft, cycle, dashboard —
+    stays entirely free, which is what keeps the producing tier unattended.
+    """
+    if str(args.get("kind", "")).strip().lower() != "social":
+        return _ALLOW
+
+    # Stateful, so it defers locally like the rest. R6's stateless ASK is what
+    # still covers gate 2 on that path.
+    if not _state_available(event):
+        return _ALLOW
+
+    slug = str(args.get("slug", "")).strip() or "(no slug given)"
+    if slug in _approved_slugs(state):
+        return _ALLOW
+    return {
+        "result": "DENY",
+        "reason": (
+            f"Refusing to stage social copy for '{slug}': this session has no "
+            f"human-approved {_APPROVED_STATUS} write for it, so the draft it "
+            f"would cite has not been signed off. Short-form content cannot "
+            f"precede the long-form post it derives from."
+        ),
+    }
+
+
+def _decide_backlog_write(
+    event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
+) -> PolicyResponse:  # type: ignore[explicit-any]
+    """Route one ``update_backlog`` write by the status it claims.
+
+    Two of the five statuses are interesting and for opposite reasons:
+    ``APPROVED`` is a decision someone should make (gate 1, R5, ASK), and
+    ``PUBLISHED`` is a claim that must be true (R4, DENY or ALLOW). ``READY``,
+    ``DRAFTED`` and ``EDITED`` describe work in progress and are never gated.
+    """
+    status = str(args.get("status", "")).strip().upper()
+    if status == _PUBLISHED_STATUS:
+        return _decide_published_claim(event, args, state)
+    if status == _APPROVED_STATUS:
+        return _decide_draft_approval(args)
+    return _ALLOW
+
+
 def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> PolicyResponse:
-    """Apply R4, then R1 (DENY), R3 (DENY) and R2 (ASK), to a ``tool_call``."""
+    """Dispatch a ``tool_call`` to the rule that owns its tool.
+
+    Four of the five branches own a tool outright — ``update_backlog``
+    (gate 1 / R4), ``sys_session_send`` (gate 2 / R6), ``save_artifact``
+    (gate 2 / R7) — and only the last one chains, applying R1 (DENY), R3
+    (DENY) and R2 (ASK) in that order to the two shipping tools of gate 3.
+    """
     tool = _tool_name(event)
     args = _tool_args(event.get("data"))
     state = event.get("session_state") or {}
 
-    # R4 targets a DIFFERENT tool from R1/R3's guarded pair, so it is its own
-    # early branch rather than a condition threaded through the chain below.
+    # Each of these owns a DIFFERENT tool from gate 3's guarded pair, so they
+    # are early branches rather than conditions threaded through the chain
+    # below. Any of them may ALLOW: _decide_backlog_write passes every status
+    # but two, _decide_social_derivation passes every agent but social_writer,
+    # and _decide_social_staging passes every artifact kind but social.
     if tool == _UPDATE_BACKLOG:
-        return _decide_published_claim(event, args, state)
+        return _decide_backlog_write(event, args, state)
+    if tool == _SESSION_SEND:
+        return _decide_social_derivation(event, args, state)
+    if tool == _SAVE_ARTIFACT:
+        return _decide_social_staging(event, args, state)
 
-    # The rest of the producing tier — read_backlog and save_artifact — is
+    # The rest of the producing tier — read_backlog and read_artifact — is
     # absent from _GUARDED_TOOLS and falls out here, ungated, on every call.
     if tool not in _GUARDED_TOOLS:
         return _ALLOW
@@ -331,10 +572,13 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
     # runner-local gate builds a fresh EvaluationContext per call and drops
     # returned state_updates (runner/policy.py), so its session_state is
     # permanently {} — deciding R1 there would deny EVERY post_social, a
-    # properly approved one included. All three stateful rules therefore defer
-    # when state is unavailable (R4 does the same, above) rather than judge on
-    # state known to be missing. Not a hole here: stateless R2 below still ASKs
-    # on every guarded call there, as does the guarded_tools risk_score layer.
+    # properly approved one included. Every stateful rule therefore defers
+    # when state is unavailable (R4, R6 and R7 do the same) rather than judge
+    # on state known to be missing. R5 is the exception because it is
+    # stateless, which is how gate 1 survives the local path intact.
+    #
+    # Not a hole for gate 3: stateless R2 below still ASKs on every guarded
+    # call there, as does the guarded_tools risk_score layer.
     # A present-but-empty state on the server is a different case and still
     # denies — that is R1's point.
     if _state_available(event):
@@ -345,9 +589,9 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
                 "reason": (
                     f"Posting social content for '{slug}' is denied: no successful "
                     f"update_backlog(slug='{slug}', status='{_APPROVED_STATUS}') in "
-                    f"this session, so the blog post for '{slug}' is not approved "
-                    f"yet. Short-form content cannot precede the long-form post it "
-                    f"cites."
+                    f"this session, so the blog post for '{slug}' has not cleared "
+                    f"gate 1 and is not approved yet. Short-form content cannot "
+                    f"precede the long-form post it cites."
                 ),
             }
 
@@ -387,7 +631,18 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
 
 
 def _record_approved_slug(event: PolicyEvent, payload: object) -> PolicyResponse:
-    """Record a slug that just reached ``APPROVED``, so R1 can pass it."""
+    """Record a slug that just reached ``APPROVED``, so gates 2 and 3 pass it.
+
+    This is the record R1, R6 and R7 all read, and R5 is what gives it its
+    meaning. Because gate 1 ASKs on the ``APPROVED`` write, that write cannot
+    succeed unless a human approved it, and this runs on the *result* — after
+    success. So the slugs here are not "the editor passed these", they are
+    "a human signed these off".
+
+    The engine withholds ``state_updates`` from a call that was never
+    approved, so a declined gate 1 leaves this record untouched and every
+    downstream rule still sees the slug as unapproved.
+    """
     if not _succeeded(payload):
         return _ALLOW
     result = payload if isinstance(payload, dict) else {}
@@ -549,7 +804,12 @@ def publish_gate(
     *,
     max_articles_per_cycle: int = 3,
 ) -> PolicyCallable:
-    """Factory: gate publication while leaving drafting and staging free.
+    """Factory: three human gates, with drafting and editing left free.
+
+    Gate 1 is the draft (R5), gate 2 is social derivation (R6, R7), gate 3 is
+    shipping (R1, R3, R2). R4 gates nothing and only adjudicates the terminal
+    ``PUBLISHED`` claim. See the module docstring for the ordering and for why
+    gates 2 and 3 inherit gate 1's signature.
 
     :param max_articles_per_cycle: Distinct articles (backlog slugs) that may
         be shipped in one daily cycle. Once that many have shipped, the first
@@ -578,15 +838,20 @@ POLICY_REGISTRY: list[dict[str, Any]] = [  # type: ignore[explicit-any]
         "kind": "factory",
         "name": "Content Factory Publish Gate",
         "description": (
-            "DENIES short-form social posts for a slug whose long-form post is "
-            "not yet APPROVED, DENIES shipping a NEW article once a cycle's "
-            "article ceiling is reached — articles already started in that "
-            "cycle may still be finished — and ASKs on every other "
-            "publish_content / post_social call. Also DENIES an "
-            "update_backlog PUBLISHED claim for an article this session did "
-            "not watch fully ship. Drafting, editing and artifact staging stay "
-            "ungated, as does update_backlog for every status other than "
-            "PUBLISHED."
+            "Three human gates. GATE 1 ASKs on an update_backlog APPROVED "
+            "write, so the editor's PASS reaches the backlog only with a human "
+            "signature. GATE 2 governs social derivation: DENIES a "
+            "social_writer delegation while no draft is human-approved and "
+            "ASKs otherwise, and DENIES save_artifact(kind='social') for a "
+            "slug with no approved draft. GATE 3 is shipping: DENIES "
+            "short-form posts for a slug whose long-form post is not "
+            "APPROVED, DENIES shipping a NEW article once a cycle's article "
+            "ceiling is reached — articles already started in that cycle may "
+            "still be finished — and ASKs on every other publish_content / "
+            "post_social call. Separately DENIES an update_backlog PUBLISHED "
+            "claim for an article this session did not watch fully ship. "
+            "Drafting, editing, research and outline/draft/cycle staging stay "
+            "ungated, as does update_backlog for READY, DRAFTED and EDITED."
         ),
         "params_schema": {
             "type": "object",

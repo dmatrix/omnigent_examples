@@ -1,5 +1,5 @@
 ## build-content-factories
-- status: APPROVED
+- status: DRAFTED
 - title: How Omnigent Facilitates Building Agentic Content Factories
 - summary: Use the content_factory example as a reference for building a factory on Omnigent primitives: a supervisor that delegates to sub-agents running on different harnesses, a custom stateful policy that gates irreversible actions behind human approval, tools auto-discovered from tools/python/, and a two-tier artifact layout separating free staging work from anything that ships outward.
 - sources:
@@ -7,7 +7,7 @@
   - https://github.com/dmatrix/omnigent_examples/tree/main/examples/content_factory
 
 ## mlflow-auto-issue-detection
-- status: APPROVED
+- status: DRAFTED
 - title: Scheduled Agent Work
 - summary: A common refrain among developers who are increasingly using coding agents is how to tackle large volume of traces? How can we unburden subject matter experts to plough through all the traces? The MLflow auto issue detection mitigates this by using agents to categorize issues and detect faulty patterns. Explain why this is important and how you can use MLflow to use it.
 
