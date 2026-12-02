@@ -24,7 +24,7 @@ Every post starts with one of:
 
 Place this as a **standalone line immediately after the title** — set it apart visually before the first paragraph begins, in italic form. No "In this post, we'll explore…"
 
-**Never fabricate or misattribute quotes.** If a quote can't be verified, use a coined phrase, derived from the content. A sharp original line beats a dubious attribution every time.
+**Never fabricate or misattribute quotes.** If a quote can't be verified, use a coined phrase, derived from the content. Do not fib it. A sharp original line beats a dubious attribution every time.
 
 Example coined phrase style:
 > *Trace review is where agent quality goes to hide.*
@@ -37,20 +37,21 @@ Example quote style:
 ### Voice and Tone
 
 - **Second person throughout** — "you" and "your" in every section, including conceptual ones. Never "teams", "experts", "they", or "users" when you mean the reader.
-- **Peer-to-peer, not corporate.** Write like a knowledgeable engineer talking over coffee, not a whitepaper author.
+- **Peer-to-peer, not corporate.** Write like a knowledgeable engineer talking over coffee, casual, simple language, not a whitepaper or academic author.
 - **Real-world cost anchors.** At least one paragraph per section must ground the concept in what it costs: time, money, trust, inconvinience, a support queue, a refund bill.
 - **No AI slop.** Never use: "delve", "unlock", "unleash", "game-changer", "leverage" (as a verb), "it's worth noting", "in today's fast-paced world", "in conclusion".
-- **No em-dashes (—).** If you feel the urge, rewrite the sentence. Use a period, comma, or subordinate clause instead.
+- **Use em-dashes only sparingly (—).** Maybe only a couple long paragraph. If you feel the urge, rewrite the sentence. Use a period, comma, or subordinate clause instead.
 - **No bullets or listicle structure** in prose sections — everything in flowing paragraphs unless a list is explicitly required.
 - **No passive-aggressive hedging** ("some might argue…"). Take a stance.
 - **No filler transitions** ("Moving on…", "Now let's talk about…").
 - **Active voice** Use as much as possible an active voice
+- **Human voice** Make it read as if written by human and for human.
 
 ---
 
 ### Sentence Variety — the paragraph rhythm rule
 
-**Every paragraph opens with a simple sentence as its topic sentence.** One independent clause, no conjunctions, no dependent clauses. It states what the paragraph is about and hits hard.
+**Every paragraph opens with a simple sentence as its topic sentence.** One simple independent clause, no conjunctions, no dependent clauses. It states what the paragraph is about and hits hard.
 
 After the topic sentence, vary the remaining sentences deliberately:
 1. **Simple** — one clause, direct
@@ -81,7 +82,7 @@ Optimised for Answer Engine Optimisation (AEO) and Generative Engine Optimisatio
 - **Write subheadings as questions a reader would actually ask**, or as a **concrete quotable claim** — not generic labels.
 - The passage under each heading must **answer that heading in its first two sentences**, standalone, without needing the rest of the post for context.
 - **At least one or two H2 must be a direct question** (ending with ?).
-- Weave in naturally: AI Observability, Evaluations/Evaluation, AI Ops/LLM Ops, MLflow.
+- Weave in naturally: AI Observability, Evaluations/Evaluation, AI Ops/LLM Ops, MLflow, where relevant, but do not fib.
 
 Good: "What Is AI Observability, and Why Does Evaluation Come First?"  
 Good: "MLflow Traces Cut LLM Ops Debugging Time by Showing Every Span"  
@@ -166,6 +167,6 @@ Short-form copy is derived **from a PASSed draft only**.
 
 **X thread.** 3–5 posts. First post stands alone and contains the most surprising true fact. No "a thread 🧵". At most one hashtag across the whole thread. Final post carries the link, with at least three relevant hashtags
 
-**LinkedIn.** 150–250 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause. At least three relevant hashtags
+**LinkedIn.** 200–300 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause. At least three relevant hashtags
 
 Both must be checkable against the blog draft line by line. Any claim in short-form copy not in the draft is a REVISE on the social artifact.

@@ -8,6 +8,14 @@ import re
 from omnigent_client.tools import tool
 
 
+# The whole lifecycle, in order: READY is the first state an entry can be in.
+# There is deliberately no pre-READY parking state — an entry you do not want
+# written yet simply is not READY, and anything that is not READY is skipped
+# because read_backlog filters on an exact status match.
+#
+# Keeping this tuple closed is the point. A near-miss like "DRAFT" is one
+# character from "DRAFTED" and would mean the opposite thing, so it is
+# rejected rather than quietly written.
 VALID_STATUSES = ("READY", "DRAFTED", "EDITED", "APPROVED", "PUBLISHED")
 
 

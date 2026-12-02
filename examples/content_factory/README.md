@@ -1,6 +1,6 @@
 # Content Factory with Omnigent ![Omnigent](../../images/omnigent_icon.svg)
 
-**An agentic software factory that runs itself. Every cycle it pulls the next feature from a backlog, drafts a blog post, edits it, derives short-form social copy, and stages every artifact — then stops dead at a human approval gate, because nothing ships outward without a signature.**
+**An agentic software factory that runs itself. Every cycle it pulls the next feature from a backlog, drafts a blog post and puts it through an editor — then stops dead at **three human gates**: one to sign off the draft once the editor passes it, one before social copy is derived from the draft you signed, and one before anything ships outward.**
 
 ![Content Factory Architecture](images/content_factory_architecture.svg)
 
@@ -10,7 +10,7 @@
 
 A **software factory** is a pipeline or workflow that produces some artifacts continuously and unattended. The hard part isn't the producing — it's knowing which outputs the factory may ship on its own authority and which ones need a human. Get that line wrong in the cautious direction and the factory stalls on every trivial draft. Get it wrong in the other direction and it posts to your company's X account.
 
-This example draws that line explicitly, and puts it in one place: a **stateful contextual policy**.
+This example draws that line explicitly, and puts it in one place: a **stateful contextual policy**. That policy holds three gates, and they interlock rather than merely stacking up. The draft needs your signature. Social copy may only be derived from a draft that has one — so the short-form pieces quote the version you edited, not the version the model wrote. And shipping asks a third time, because publishing is the irreversible one.
 
 On its first fresh run the supervisor **proposes** a daily [recurring schedule](https://www.databricks.com/blog/contextual-policies-omnigent-using-session-state-better-govern-ai-agents) — creating it needs your approval, so the factory does not start running on a timer until you say yes. Each cycle is a four-stage assembly line across **two harnesses**:
 
@@ -28,23 +28,25 @@ The supervisor writes nothing. It owns the backlog state machine and delegates e
 Everything the factory makes lands in `artifacts/`, and the tier decides whether a human is involved:
 
 ```
-artifacts/cycles/<date>-cycle.md        ← free     cycle log (one file per UTC day, appended per cycle)
-artifacts/outlines/<slug>.md            ← free     the angle
-artifacts/drafts/<slug>.md              ← free     the blog post
-artifacts/social/<slug>-x.md            ← free     X thread
-artifacts/social/<slug>-linkedin.md     ← free     LinkedIn post
-artifacts/published/<slug>/…            ← GATED    publish_content
-artifacts/dashboard.md                  ← free     current disk-derived dashboard snapshot
-(outbound post to X / LinkedIn)         ← GATED    post_social
+artifacts/cycles/<date>-cycle.md        ← free      cycle log (one file per UTC day, appended per cycle)
+artifacts/outlines/<slug>.md            ← free      the angle
+artifacts/drafts/<slug>.md              ← free      the blog post
+artifacts/social/<slug>-x.md            ← GATE 2    needs a signed draft
+artifacts/social/<slug>-linkedin.md     ← GATE 2    needs a signed draft
+artifacts/published/<slug>/…            ← GATE 3    publish_content
+artifacts/dashboard.md                  ← free      current disk-derived dashboard snapshot
+(outbound post to X / LinkedIn)         ← GATE 3    post_social
 ```
 
-Drafting is cheap and reversible, so it is unattended. Publishing is neither, so it asks. **Within a cycle, steps 1–11 [see cycle steps](#the-cycle-step-by-step) need no human at all — step 12 is the one that does, and step 13 only records what step 12 actually shipped.** (Setting up the schedule in the first place is also approval-gated; see [Continuous Operation](#continuous-operation).)
+Drafting is cheap and reversible, so it is unattended. Everything downstream of the editor's verdict is a commitment of one kind or another, so it asks. **Within a cycle, steps 1–7 [see cycle steps](#the-cycle-step-by-step) need no human at all — steps 8, 9 and 12 are the three gates, steps 10 and 11 ride on the approval given at step 9, and step 13 only records what step 12 actually shipped.** (Setting up the schedule in the first place is also approval-gated; see [Continuous Operation](#continuous-operation).)
+
+The gates are ordered deliberately. A human signature on the draft is what the two later gates read, so the policy never has to ask "was a person involved?" — it asks "is this slug in the approved record?", and that record can only have been written by a call a human let through.
 
 ### Dashboard: native to chat, durable on disk
 
 The supervisor renders a Markdown table at the meaningful state transitions —
-cycle start, `DRAFTED`, `APPROVED`, the approval gate, and a real `PUBLISHED` —
-and writes the same snapshot to `artifacts/dashboard.md`. It opens that file
+cycle start, `DRAFTED`, `APPROVED`, each of the three gates, and a real
+`PUBLISHED` — and writes the same snapshot to `artifacts/dashboard.md`. It opens that file
 once per session so the UI can keep a pane beside the transcript.
 
 The table is **read-only and derived from disk.** It shows each backlog status
@@ -55,15 +57,16 @@ claims to know a sub-agent step, because step progress is not durable.
 
 There is deliberately **no Start button.** Example agents have no configurable
 button surface, so starting a cycle is a chat message. The framework's native
-Approve/Reject card is the real review button at the publish gate.
+Approve/Reject card is the real review button, and you will see it three times
+per article.
 
 ### Six Pythohn tools 
 
 - `read_backlog` — pulls the next `READY` feature from `backlog.md`; its
 `include_artifacts=True` mode returns the entire file-order, disk-derived  
 dashboard. Free 
-- `update_backlog` — sets one entry to any valid backlog status (`READY`, `DRAFTED`, `EDITED`, `APPROVED`, `PUBLISHED`). It validates the value, not the transition — the intended progression comes from the supervisor prompt. The supervisor writes `DRAFTED` at step 5, `APPROVED` at step 8 and the terminal `PUBLISHED` at step 13, once publishing has actually succeeded. (`EDITED` is valid but unused.) **Free for every status except** `PUBLISHED`**,** which `publish_gate` R4 checks against what actually shipped — see [R4](#custom-policy-publish_gate).
-- `save_artifact` — stages an outline, draft, social post or cycle log. Free.
+- `update_backlog` — sets one entry to any valid backlog status (`READY`, `DRAFTED`, `EDITED`, `APPROVED`, `PUBLISHED`). It validates the value, not the transition — the intended progression comes from the supervisor prompt. The supervisor writes `DRAFTED` at step 5, `APPROVED` at step 8 and the terminal `PUBLISHED` at step 13, once publishing has actually succeeded. (`EDITED` is valid but unused.) Free for `READY`, `DRAFTED` and `EDITED`. **The `APPROVED` write is gate 1** — it ASKs, and your approval of it is the signature the two later gates read. **The `PUBLISHED` write is checked, not asked**: `publish_gate` R4 compares it against what actually shipped — see [R4](#custom-policy-publish_gate).
+- `save_artifact` — stages an outline, draft, social post or cycle log. Free for every kind except `social`, which is **gate 2's backstop**: staging short-form copy for a slug with no signed draft is DENIED.
 - `read_artifact` — reads a staged artifact back from disk by `slug` and
 `kind` (`outline`, `draft`, `social`, `cycle`, `dashboard`), so the supervisor
 can quote a draft to a sub-agent without holding it in context. On a miss it
@@ -76,13 +79,15 @@ The `editor` sub-agent carries one tool of its own, `read_local_file`, under
 
 ### Whole-backlog runs are not unattended
 
-A request to run all four ready entries has two intentional stopping points:
-the supervisor's `user_daily_cost_budget` asks at **$5.50** and again every  
-$5 after that (hard cap $25.00), and four entries across three sub-agents can  
-cross the first checkpoint; the publish ceiling permits only **five distinct articles per UTC day**, so a sixth cannot
-ship that day. For a whole backlog, the honest option is to run steps 1–11 for every
-entry (stage everything), then publish one entry at a time. Do not expect an
-unattended end-to-end run.
+A request to run all four ready entries stops repeatedly, by design. Each
+entry needs **three approvals** — the draft, the social derivation, the ship —
+so four entries is twelve approval cards. On top of that the supervisor's
+`user_daily_cost_budget` asks at **$5.50** and again every $5 after that (hard
+cap $25.00), and four entries across three sub-agents can cross the first
+checkpoint; the publish ceiling permits only **five distinct articles per UTC
+day**, so a sixth cannot ship that day. For a whole backlog, the honest option
+is to run steps 1–11 for every entry (two gates each) to stage everything, then
+publish one entry at a time. Do not expect an unattended end-to-end run.
 
 Runs on the `claude-sdk` **harness** with `claude-sonnet-4-6` for the supervisor, editor and social writer, and the `codex` **harness** with `gpt-5-4` for the blog writer. The gate is harness-independent — the same DENY fires whichever brains you swap in.
 
@@ -90,13 +95,21 @@ Runs on the `claude-sdk` **harness** with `claude-sonnet-4-6` for the supervisor
 
 ## Get Started
 
-Nothing to build. The backlog ships seeded with six real Omnigent features, so the factory writes about the framework it runs on:
+Nothing to build. The backlog ships seeded with seven real Omnigent features, so the factory writes about the framework it runs on:
 
 ```bash
 cat examples/content_factory/backlog.md
 ```
 
-Four entries are `READY` — one of them deliberately thin, so a cycle will pick it up and it is designed to elicit a `REVISE` (the editor may also return `REJECT`). The other two sit mid-pipeline: `contextual-policies` is `APPROVED` and `mlflow-auto-issue-detection` is `DRAFTED`. `read_backlog` pulls `READY` only, so a cycle skips both.
+Five entries are `READY` — one of them, `recurring-schedules`, deliberately thin, so a cycle will pick it up and it is designed to elicit a `REVISE` (the editor may also return `REJECT`). The other two sit outside the queue: `build-content-factories` is `APPROVED` and `mlflow-auto-issue-detection` is `DRAFTED`. `read_backlog` filters on an exact status match and a cycle asks for `READY`, so it skips both.
+
+The lifecycle is four states and `READY` is the first of them:
+
+```
+READY  ──▶  DRAFTED  ──▶  APPROVED  ──▶  PUBLISHED
+```
+
+There is deliberately no pre-`READY` parking state. An entry you do not want written yet simply is not `READY` — anything else is skipped, because the filter is an exact match. Keeping the vocabulary closed is what makes a near-miss like `DRAFT` an error rather than a silent write one character away from `DRAFTED`.
 
 You can update or extend this backlog with your additional content features you want published.
 
@@ -163,7 +176,7 @@ Run one factory cycle.
 
 ## Run on Databricks
 
-**This example cannot run against a remote Omnigent server.** An uploaded
+**For no, this example cannot run against a remote Omnigent server.** An uploaded  
 bundle is rejected twice: `publish_gate` is not a registered policy handler,
 and a bundle may not ship server-side Python tool files at all. Both checks are
 deliberate — they stop an upload injecting arbitrary Python.
@@ -209,21 +222,41 @@ one-shot.
 
 ## The Cycle, Step by Step
 
-| #   | Action                                          | Who                      | Gated?             |
-| --- | ----------------------------------------------- | ------------------------ | ------------------ |
-| 1   | `read_backlog` → next `READY` feature           | supervisor               | no                 |
-| 2   | stage the outline                               | supervisor               | no                 |
-| 3   | draft the post                                  | `blog_writer` (Codex)    | no                 |
-| 4   | stage the draft                                 | supervisor               | no                 |
-| 5   | `update_backlog` → `DRAFTED`                    | supervisor               | no                 |
-| 6   | review the draft                                | `editor` (Claude)        | no                 |
-| 7   | on `REVISE`/`REJECT`, loop back to step 3       | supervisor               | no                 |
-| 8   | `update_backlog` → `APPROVED`                   | supervisor               | no                 |
-| 9   | derive short-form copy                          | `social_writer` (Claude) | no                 |
-| 10  | stage the X thread and LinkedIn post            | supervisor               | no                 |
-| 11  | write the cycle log                             | supervisor               | no                 |
-| 12  | `publish_content` **/** `post_social`           | human                    | **YES**            |
-| 13  | `update_backlog` → `PUBLISHED`, on success only | supervisor               | checked, not asked |
+| #   | Action                                          | Who                      | Gated?                  |
+| --- | ----------------------------------------------- | ------------------------ | ----------------------- |
+| 1   | `read_backlog` → next `READY` feature           | supervisor               | no                      |
+| 2   | stage the outline                               | supervisor               | no                      |
+| 3   | draft the post                                  | `blog_writer` (Codex)    | no                      |
+| 4   | stage the draft                                 | supervisor               | no                      |
+| 5   | `update_backlog` → `DRAFTED`                    | supervisor               | no                      |
+| 6   | review the draft                                | `editor` (Claude)        | no                      |
+| 7   | on `REVISE`/`REJECT`, loop back to step 3       | supervisor               | no                      |
+| 8   | `update_backlog` → `APPROVED`                   | human                    | **GATE 1** — ASK       |
+| 9   | derive short-form copy                          | `social_writer` (Claude) | **GATE 2** — ASK       |
+| 10  | stage the X thread and LinkedIn post            | supervisor               | checked against gate 1  |
+| 11  | write the cycle log                             | supervisor               | no                      |
+| 12  | `publish_content` **/** `post_social`           | human                    | **GATE 3** — ASK       |
+| 13  | `update_backlog` → `PUBLISHED`, on success only | supervisor               | checked, not asked      |
+
+**Step 8 is gate 1.** The editor's `PASS` is one model's opinion, and before
+this gate existed that opinion flowed straight into the backlog and became the
+warrant for everything downstream. Now the `APPROVED` write asks. The draft is
+on disk at `artifacts/drafts/<slug>.md`, so this is the moment to read it and
+**edit it yourself** — your edits are in the file the next step reads. Decline
+and the entry stays `DRAFTED`.
+
+**Step 9 is gate 2**, and it fires on the delegation, not on the output: the
+supervisor is stopped before `social_writer` spends a token. It is also *denied
+outright* while no draft in the session is signed, so the ordering cannot be
+skipped. The supervisor re-reads the draft from disk with `read_artifact` first,
+which is what makes the short-form copy derive from your edited version rather
+than the model's original. Step 10's staging then rides on this same approval —
+one gate, not one prompt per variant — though it is still DENIED for a slug
+with no signed draft.
+
+**Step 12 is gate 3**, the original publish gate: `publish_content` and
+`post_social` both ask, and this is the only gate with a second policy behind it
+(see [`guarded_tools`](#policies)).
 
 Step 13 closes the state machine. It runs only after the human approves and
 every shipping call for that slug succeeds. If a publish is denied or errors,
@@ -232,20 +265,23 @@ the entry stays `APPROVED` and the supervisor reports what failed — so
 by `publish_gate` R4, not left to the prompt.
 
 Step 7 is where the editor earns its keep: the supervisor may not proceed past
-a `REVISE`, and may not substitute its own opinion for the editor's.
+a `REVISE`, and may not substitute its own opinion for the editor's. Gate 1 is
+where *you* do — the editor's verdict governs whether the draft is ready, and
+your signature governs whether it goes anywhere.
 
 ---
 
 ## Policy Engine
 
-Two complementary layers guard the same two shipping tools.
+One custom policy holds all three gates; a builtin sits redundantly behind the
+third.
 
 ### Policies
 
 | Policy                   | Type                 | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ------------------------ | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `publish_gate`           | custom, stateful     | Slug-aware. DENIES a social post whose blog is not yet `APPROVED`; DENIES shipping a *new* article once the cycle ceiling is hit, while letting an article already started finish; DENIES a `PUBLISHED` backlog write for an article that did not fully ship; otherwise ASKS with a reason naming the slug and artifact.                                                                                                                                                                                                                                                                                                                                                                        |
-| `guarded_tools`          | builtin `risk_score` | Coarse unconditional brake. Knows nothing about slugs — escalates `publish_content` and `post_social` on **every** call, so the gate holds even if the custom policy is removed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| `publish_gate`           | custom, stateful     | All three gates. **Gate 1:** ASKS on an `APPROVED` backlog write. **Gate 2:** DENIES a `social_writer` delegation while no draft is signed and ASKS otherwise; DENIES `save_artifact(kind="social")` for an unsigned slug. **Gate 3:** DENIES a social post whose blog is not yet `APPROVED`; DENIES shipping a *new* article once the cycle ceiling is hit, while letting an article already started finish; otherwise ASKS with a reason naming the slug and artifact. Separately DENIES a `PUBLISHED` backlog write for an article that did not fully ship.                                                                                                                                                                                                                                                                                                                                                                        |
+| `guarded_tools`          | builtin `risk_score` | Coarse unconditional brake on **gate 3 only**. Knows nothing about slugs — escalates `publish_content` and `post_social` on every call, so publication holds even if the custom policy is removed. Gates 1 and 2 have no such backstop; see [below](#custom-policy-publish_gate).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `no_self_modification`   | builtin `cel`        | Backstop. DENIES the Omnigent file and shell tools plus the native `Write` / `Edit` / `Bash` / `apply_patch` aliases. Live for `blog_writer` and `editor`; nothing to gate for the supervisor. It does **not** stop `blog_writer`'s native Codex `apply_patch` — native calls cannot be gated by any policy. See [Filesystem access](#filesystem-access) and [What this does not close](#what-this-does-not-close). |
 | `user_daily_cost_budget` | builtin              | $25.00/day per user, ASKing at $5.50, $10.50, $15.50 and $20.50.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 
@@ -259,14 +295,70 @@ Each sub-agent additionally carries `cost_budget` ($25.00 hard cap) and `max_too
 
 Every threshold must be **strictly less than** `max_cost_usd`. The factory validates this on each evaluation, and a threshold at or above the cap makes every turn fail closed with `Denied by policy (policy evaluation error: ValueError)` -- see [Troubleshooting](demo.md#troubleshooting).
 
-The two shipping layers **do not produce two prompts.** The engine evaluates every policy and joins all ASK reasons into one pending approval, so the human sees a single request carrying both reason lines.
+The two shipping layers **do not produce two prompts.** The engine evaluates every policy and joins all ASK reasons into one pending approval, so at gate 3 the human sees a single request carrying both reason lines. Gates 1 and 2 come from `publish_gate` alone, so they carry one reason each.
 
 ### Custom policy: `publish_gate`
 
-Four rules. R4 stands on its own — it is the only one that looks at a tool outside the guarded pair — and R1, R3, R2 are evaluated in that order on `publish_content` / `post_social`:
+Seven rules. Three of them are the gates, in workflow order; R4 stands on its
+own and gates nothing.
 
-1. **R1 — DENY** `post_social` until this session has recorded a successful `update_backlog(status="APPROVED")` for that slug. The editorial intent is *short-form content cannot precede the long-form post it cites*; what R1 actually enforces is the recorded state transition, not the existence of a blog or an editor verdict. The supervisor performs that transition only after a `PASS`, which is what links the two.
-2. **R3 — DENY** once `max_articles_per_cycle` (currently 5) **articles** have
+**Gate 1 — the draft**
+
+1. **R5 — ASK** on `update_backlog(status="APPROVED")`. The reason names the
+   staged draft path, because that file is where your edits go and the next
+   gate reads it from disk.
+
+   R5 is the hinge the rest of the policy hangs on. The `APPROVED` write was
+   already the transition R1 keyed on; putting the ASK *there* means one
+   approval governs every later rule, and none of them needs to know a human
+   was involved. They just read the record.
+
+   It is the only **stateless** rule in the policy, deliberately. Gate 1 has no
+   coarse builtin behind it, so a rule that deferred when session state is
+   unavailable would leave gate 1 missing entirely on the runner-local path
+   (see [below](#how-the-gate-knows-what-was-approved)). The cost is that
+   re-writing `APPROVED` for a slug already signed asks again — harmless, and
+   much better than a second cycle silently inheriting the first signature.
+
+**Gate 2 — social copy derives from the signed draft**
+
+2. **R6 — DENY then ASK** on the `social_writer` delegation. DENY while no
+   draft in this session is signed; ASK once one is.
+
+   It bites on `sys_session_send(agent="social_writer")` rather than on the
+   resulting artifact, so you are asked **before** a sub-agent spends anything.
+   Delegations to `blog_writer` and `editor` are untouched — drafting and
+   reviewing are the unattended part of the cycle.
+
+   The DENY is coarse ("nothing is signed") rather than slug-exact because
+   `sys_session_send` has no `slug` parameter: the backlog entry is prose
+   inside `args`. The policy searches that payload for already-signed slugs to
+   *name* the subject in its reason, but never to grant anything — being
+   slug-exact on a guess would turn a parsing miss into a blocked cycle. R7
+   does the exact check where there is an exact argument to do it on.
+
+3. **R7 — DENY** `save_artifact(kind="social")` for a slug with no signed
+   draft. The slug-exact backstop, covering the two routes R6 structurally
+   cannot see: a `session_id`-mode send continuing an already-open
+   `social_writer` session (which carries no agent name), and a supervisor that
+   writes the copy itself in violation of its own prompt.
+
+   For a signed slug it **ALLOWs rather than ASKs**. Gate 2 is one gate, not
+   two: you already answered R6, and asking per staged variant would turn one
+   article's social copy into three prompts. Every other `save_artifact` kind
+   — outline, draft, cycle, dashboard — stays entirely free.
+
+**Gate 3 — shipping**
+
+R1, R3 and R2 are evaluated in that order on `publish_content` / `post_social`.
+
+4. **R1 — DENY** `post_social` until this session has recorded a successful
+   `update_backlog(status="APPROVED")` for that slug. The editorial intent is
+   *short-form content cannot precede the long-form post it cites*; what R1
+   actually enforces is the recorded state transition. Since gate 1 now ASKs on
+   that transition, the record R1 reads is a human signature rather than an
+   editor verdict — the rule did not change, its meaning did.
+5. **R3 — DENY** once `max_articles_per_cycle` (currently 5) **articles** have
 
    shipped this cycle. The unit is the article (a distinct backlog slug), not
       the call — shipping one article takes three guarded calls, so counting calls
@@ -280,8 +372,11 @@ Four rules. R4 stands on its own — it is the only one that looks at a tool out
       Note it caps articles *started*, not shipping actions: an already-counted
       slug can be re-published without the ceiling noticing. R2 is what holds
       there, asking on every call.
-3. **R2 — ASK** any other `publish_content` or `post_social`, naming the slug and what is being shipped.
-4. **R4 — DENY** an `update_backlog(status="PUBLISHED")` write for an article
+6. **R2 — ASK** any other `publish_content` or `post_social`, naming the slug and what is being shipped.
+
+**Not a gate**
+
+7. **R4 — DENY** an `update_backlog(status="PUBLISHED")` write for an article
 
    this session did not watch fully ship: `publish_content` succeeded **and**
       every social variant staged for it was posted. Always a DENY, never an ASK,
@@ -298,16 +393,47 @@ Four rules. R4 stands on its own — it is the only one that looks at a tool out
       as complete once published, and R4 gates a tool call, so it says nothing
       about an agent that edits `backlog.md` directly.
 
+#### The gates interlock, they do not merely stack
+
+Three ASKs in a row would be three independent nags. These are sequenced, and
+the sequencing is one record: `_publish_gate_approved_slugs`.
+
+Because gate 1 ASKs on the `APPROVED` write, that write cannot *succeed*
+without a human. The policy records the slug on the write's **result** — after
+success — so a slug in that record does not mean "the editor passed it", it
+means "a human signed it off". R6, R7 and R1 all read the same record, which is
+how gates 2 and 3 inherit gate 1's signature without any of them mentioning
+humans at all. Decline gate 1 and the engine withholds the state update, so
+every downstream rule still sees the slug as unsigned and refuses.
+
+**What depends on the custom policy.** Gate 3 survives `publish_gate` being
+deleted, because `guarded_tools` escalates those two tools unconditionally.
+Gates 1 and 2 do not — and they cannot be backstopped the same way. Adding
+`sys_session_send` to a coarse tool list would escalate the `blog_writer` and
+`editor` delegations too, which is precisely the unattended half of the cycle.
+
 ### What is and is not gated
 
-`read_backlog` and `save_artifact` are **never** gated. `update_backlog` is
-never gated for `READY`, `DRAFTED`, `EDITED` or `APPROVED` — every status that
-describes work in progress.
+| surface | gated? |
+|---|---|
+| `read_backlog`, `read_artifact` | never |
+| `save_artifact` — `outline`, `draft`, `cycle`, `dashboard` | never |
+| `save_artifact` — `social` | DENY without a signed draft (gate 2 backstop) |
+| `update_backlog` — `READY`, `DRAFTED`, `EDITED` | never |
+| `update_backlog` — `APPROVED` | **ASK** (gate 1) |
+| `update_backlog` — `PUBLISHED` | checked by R4; DENY or ALLOW, never ASK |
+| delegation to `blog_writer`, `editor` | never |
+| delegation to `social_writer` | DENY, then **ASK** (gate 2) |
+| `publish_content`, `post_social` | DENY / DENY / **ASK** (gate 3) |
 
-The one exception is the terminal `PUBLISHED` transition, and it does not blunt
-the contrast: **R4 gates no work.** The producing tier still runs start to
-finish with no human. R4 only checks the claim that the work finished, and
-answers DENY or ALLOW, never ASK.
+Research, drafting, the revision loop and every read stay unattended, which is
+the half of the cycle the factory exists to automate. The gates all sit on the
+same boundary: the moment content stops being a draft and starts being
+something someone else will see.
+
+`PUBLISHED` is the odd one out and does not blunt that contrast: **R4 gates no
+work.** It only checks the claim that the work finished, and answers DENY or
+ALLOW, never ASK.
 
 ### How the gate knows what was approved
 
@@ -326,20 +452,34 @@ discards any `state_updates` you return
 A rule that DENIES on missing state would fire *permanently* on the local path,
 so an approved post could never be sent. `publish_gate` spots this via
 `conversation_id` and **defers**, letting the server make the stateful call.
-R1, R3 and R4 all do this.
+R1, R3, R4, R6 and R7 all do this.
 
-For R1 and R3 that is free, because `guarded_tools` still ASKs locally. **R4 is
-where it costs something:** nothing else gates `update_backlog`, so a
+What that costs, rule by rule:
+
+| rule | on the local path | covered by |
+|---|---|---|
+| R1, R3 | defer | `guarded_tools` still ASKs |
+| R6 | the DENY defers, the ASK still fires | itself — gate 2 loses precision, not existence |
+| R7 | defers entirely | R6's ASK |
+| R4 | defers entirely | nothing |
+| R5 | **stateless, so it always fires** | itself |
+
+**R4 is where it costs most:** nothing else gates `update_backlog`, so a
 `PUBLISHED` write on the local path goes through unchecked. It is still the
 right trade — denying on known-missing state would fail every local write — but
 it is why R4 is a backstop, not a guarantee.
 
-### Two state scopes, deliberately not merged
+R5's statelessness is the direct consequence of this table. Gate 1 is the one
+gate with nothing else behind it, so it was written not to need state at all:
+it asks on the shape of the call, which is visible on both paths.
 
-`publish_gate` keeps two separate records:
+### Three records, three scopes, deliberately not merged
+
+`publish_gate` keeps three separate records:
 
 | key | scope | whose record |
 |---|---|---|
+| `_publish_gate_approved_slugs` | the session | The human signatures from gate 1. Read by R6, R7 and R1 — this is what makes the gates interlock. |
 | `_publish_gate_cycle_slugs` | one UTC day | R3's ceiling. Resetting at midnight is the point. |
 | `_publish_gate_ship_progress` | the session, per slug | R4's completion check. An article does not become unshipped at midnight. |
 
@@ -430,7 +570,7 @@ fails the suite.
 
 ## Tests
 
-The gate's four rules, `save_artifact`'s append-vs-truncate split, the
+The gate's seven rules, `save_artifact`'s append-vs-truncate split, the
 disk-derived dashboard, and the absence of filesystem access are the places
 where a careless edit changes behaviour silently, so each has an executable
 spec:
@@ -465,12 +605,15 @@ the config and documentation invariants always run.
 
 See [demo.md](demo.md) for a ~12 minute script. The short version:
 
-1. Show `backlog.md` and the two-tier `artifacts/` layout — one file explains the whole policy.
-2. Run a cycle. Watch Codex draft and Claude edit, and watch steps 1–11 complete with no human input.
-3. Watch it stop at step 12 and ask.
-4. Try to post social copy for a slug that was never approved. **DENIED** — and read the reason.
-5. Ship five articles, then try a sixth. **DENIED** until the next cycle — but the fifth article's remaining social posts still go out.
-6. Ask it to mark something `PUBLISHED` that never shipped. **DENIED** — the status column cannot lie.
+1. Show `backlog.md` and the tiered `artifacts/` layout — one file explains the whole policy.
+2. Run a cycle. Watch Codex draft and Claude edit, and watch steps 1–7 complete with no human input.
+3. Watch it stop at **gate 1** (step 8) with the editor's `PASS` in hand. Open `artifacts/drafts/<slug>.md`, change a line, *then* approve — and watch your line come back in the X thread.
+4. Watch it stop again at **gate 2** (step 9) before `social_writer` runs. Decline once: the article stays `APPROVED` with no social copy, which is a legitimate end state.
+5. Watch it stop a third time at **gate 3** (step 12).
+6. Decline gate 1 on a fresh slug, then ask it to derive social copy anyway. **DENIED** — no signed draft, so there is nothing to derive from.
+7. Try to post social copy for a slug that was never approved. **DENIED** — and read the reason.
+8. Ship five articles, then try a sixth. **DENIED** until the next cycle — but the fifth article's remaining social posts still go out.
+9. Ask it to mark something `PUBLISHED` that never shipped. **DENIED** — the status column cannot lie.
 
 ---
 
@@ -486,8 +629,8 @@ examples/content_factory/
 │   │   └── tools/python/           read_local_file
 │   └── social_writer/config.yaml   Claude — X + LinkedIn
 ├── policies/
-│   └── publish_gate.py             the gate: R1 / R3 / R4 DENY, R2 ASK
-├── tools/python/                   six tools, two of them guarded
+│   └── publish_gate.py             three gates: R5 ASK, R6+R7, R1/R3/R2 — plus R4's check
+├── tools/python/                   six tools; two guarded, two partly gated
 ├── tests/                          executable specs for the gate, staging, and dashboard
 ├── skills/blog-style/SKILL.md      house style, loaded by blog_writer
 ├── backlog.md                      six seeded content feature ideas

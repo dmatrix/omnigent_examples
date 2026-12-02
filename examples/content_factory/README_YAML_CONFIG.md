@@ -164,7 +164,9 @@ exactly `{path, bytes, kind}`, and `bytes` remains the post-call file size.
 
 ## Guardrails: Policies
 
-Three policies on the supervisor. Two guard shipping; one guards spend.
+Four policies on the supervisor. One holds all three human gates, one is a
+redundant brake on the third gate, one blocks self-modification, one guards
+spend.
 
 ### Custom policy: `publish_gate`
 
@@ -181,20 +183,56 @@ publish_gate:
 callable; `arguments` are bound to that factory's signature. The policy keeps
 state in `session_state` across turns and returns `state_updates`.
 
-Four rules. R1, R3 and R2 are evaluated in that order on the two guarded
-shipping tools; R4 stands alone on `update_backlog`:
+Seven rules, grouped into three human gates plus one check that is not a gate.
+Each rule owns a tool, so most of them are independent early branches; only
+gate 3's three are a chain, evaluated R1 → R3 → R2.
 
-| Rule | Verdict | Condition |
-|---|---|---|
-| R1 | **DENY** | `post_social` for a slug with no prior successful `update_backlog(status="APPROVED")` |
-| R3 | **DENY** | this slug is **not already** among the articles shipped this cycle **and** the cycle's article ceiling (`max_articles_per_cycle`) is already reached |
-| R2 | **ASK** | any other `publish_content` or `post_social`, reason naming the slug and artifact |
-| R4 | **DENY** | `update_backlog(status="PUBLISHED")` for a slug this session did not watch *fully* ship — `publish_content` succeeded **and** every staged social variant was posted |
+| Gate | Rule | Verdict | Condition |
+|---|---|---|---|
+| **1** | R5 | **ASK** | `update_backlog(status="APPROVED")`, always. Reason names `artifacts/drafts/<slug>.md` |
+| **2** | R6 | **DENY** | `sys_session_send(agent="social_writer")` while no slug in this session is human-approved |
+| **2** | R6 | **ASK** | the same call once any slug is approved |
+| **2** | R7 | **DENY** | `save_artifact(kind="social")` for a slug with no human-approved draft |
+| **3** | R1 | **DENY** | `post_social` for a slug with no prior successful `update_backlog(status="APPROVED")` |
+| **3** | R3 | **DENY** | this slug is **not already** among the articles shipped this cycle **and** the cycle's article ceiling (`max_articles_per_cycle`) is already reached |
+| **3** | R2 | **ASK** | any other `publish_content` or `post_social`, reason naming the slug and artifact |
+| — | R4 | **DENY** | `update_backlog(status="PUBLISHED")` for a slug this session did not watch *fully* ship — `publish_content` succeeded **and** every staged social variant was posted |
 
-R4 is the odd one out and deliberately so: it is the only rule that looks at a
-tool outside the guarded pair, so it lives in its own early branch rather than
-threaded through the R1 → R3 → R2 chain. It cannot affect those three, and it
-does not gate `update_backlog` for `READY`, `DRAFTED`, `EDITED` or `APPROVED`.
+**One record sequences the gates.** R5 ASKs on the `APPROVED` write, so that
+write cannot succeed without a human; the policy records the slug on the
+write's *result*, i.e. after success. So `_publish_gate_approved_slugs` means
+"a human signed this", not "the editor passed it" — and R6, R7 and R1 all read
+it. None of them mentions humans. R1's text did not change when gate 1 was
+added; its meaning did.
+
+Three design notes that are easy to get wrong if you copy this:
+
+- **R5 is the only stateless rule.** Everything else defers when
+  `session_state` is unavailable (see
+  [the two evaluation paths](#the-two-evaluation-paths)). Gate 1 is the one gate
+  with no coarse builtin behind it, so deferring would delete it entirely on the
+  runner-local path. The cost is that re-writing `APPROVED` for an
+  already-signed slug asks again.
+- **R6 gates the delegation, not the artifact**, so the human is asked before
+  `social_writer` spends anything. Delegations to `blog_writer` and `editor` are
+  untouched.
+- **R6's DENY is coarse, R7's is slug-exact.** `sys_session_send` has no `slug`
+  parameter — the brief is prose inside `args` — so R6 searches that payload
+  for already-signed slugs only to *name* the subject in its reason, never to
+  grant anything. Refusing on a guessed slug would turn a parsing miss into a
+  blocked cycle. R7 does the exact check where there is an exact argument for
+  it, and it covers the two routes R6 structurally cannot see: a
+  `session_id`-mode send continuing an already-open `social_writer` session, and
+  a supervisor writing the copy itself.
+
+R7 **ALLOWs** rather than ASKs for a signed slug. Gate 2 is one gate, not two:
+asking per staged variant would turn one article's social copy into three
+prompts.
+
+R4 is the odd one out and deliberately so: it is the only rule that adjudicates
+a *claim* rather than gating work, which is why it answers `DENY` or `ALLOW` and
+never `ASK`. It does not gate `update_backlog` for `READY`, `DRAFTED` or
+`EDITED`.
 
 R3 counts **articles** — distinct backlog slugs — not guarded calls. One article
 ships in three guarded calls (`publish_content` plus a `post_social` per
@@ -216,21 +254,27 @@ Order matters. R1 before R3 means an unapproved post at the ceiling reports the
 makes the ceiling a real stop rather than a differently-worded ASK — an earlier
 draft of this policy had R2 first, which silently made R3 unreachable.
 
-`read_backlog` (including dashboard mode) and `save_artifact` are never gated
-on any path, and neither is
-`update_backlog` for any status that describes work in progress. The terminal
-`PUBLISHED` status is the one checked call — R4 above — because that one is not
-a description of work but a claim the work finished, and it is the column a
-status dashboard reads. R4 answers `DENY` or `ALLOW`, never `ASK`, so the
-producing tier stays unattended end to end.
+`read_backlog` (including dashboard mode) and `read_artifact` are never gated on
+any path. `save_artifact` is never gated for `outline`, `draft`, `cycle` or
+`dashboard`; only `social` is, by R7. `update_backlog` is never gated for
+`READY`, `DRAFTED` or `EDITED`. Delegation to `blog_writer` and `editor` is
+never gated.
+
+What that leaves unattended is the half worth automating: research, drafting,
+the editor's verdict and the whole revision loop — steps 1–7. The gates all sit
+on one boundary, the moment content stops being a draft and starts being
+something someone else will see. The terminal `PUBLISHED` status is the one
+*checked* call — R4 above — because that one is not a description of work but a
+claim the work finished, and it is the column a status dashboard reads.
 
 ### Why R4 reads a different record from R3
 
-The policy keeps **two** shipping records under separate scopes, and merging
-them would be a bug:
+The policy keeps **three** records under separate scopes, and merging the last
+two would be a bug:
 
 | key | scope | whose record |
 |---|---|---|
+| `_publish_gate_approved_slugs` | the session | gate 1's human signatures. Read by R6, R7 and R1 — this is what sequences the gates |
 | `_publish_gate_cycle_slugs` | one UTC day | R3's ceiling — resetting at midnight is the point |
 | `_publish_gate_ship_progress` | the session, per slug | R4's completeness check |
 
@@ -269,11 +313,23 @@ label you choose.
 
 `threshold: 0` with no `tool_points` means the session score always sits at the
 threshold, so each named tool escalates on every call. Non-guarded tools score
-zero points and abstain, so drafting and staging stay free.
+zero points and abstain, so drafting, delegation and staging are left to
+`publish_gate`'s gates 1 and 2.
 
-This layer is deliberately redundant with `publish_gate`. It knows nothing about
-slugs or state, so it keeps the gate standing if the custom policy is removed,
-misconfigured, or evaluating on a path where its state is unavailable.
+This layer is deliberately redundant with `publish_gate`, **for gate 3 only.**
+It knows nothing about slugs or state, so it keeps publication gated if the
+custom policy is removed, misconfigured, or evaluating on a path where its state
+is unavailable.
+
+Gates 1 and 2 cannot be backstopped the same way, and it is worth understanding
+why before you try. Adding `sys_session_send` to this list would escalate the
+`blog_writer` and `editor` delegations too — which is precisely the unattended
+half of the cycle. Adding `update_backlog` would escalate every status write.
+A coarse policy is coarse: it buys redundancy by giving up the ability to
+distinguish cases, and gates 1 and 2 are defined by the distinction. So delete
+`publish_gate` and the first two gates go with it. That is the trade, stated
+rather than hidden: R5's statelessness is the consolation prize, since it at
+least keeps gate 1 alive on the path where state is missing.
 
 ### Builtin: `no_self_modification`
 
@@ -362,6 +418,9 @@ accumulates `ASK` reasons across policies into **one** pending approval. So a
 normal publish produces a single request carrying both reason lines — the
 slug-specific one from `publish_gate` and the blanket one from `guarded_tools`.
 
+Gates 1 and 2 come from `publish_gate` alone, so they carry one reason each.
+Three gates per article therefore means three approval cards, not four.
+
 ---
 
 ## Prompt
@@ -374,8 +433,9 @@ copying into your own supervisor:
 2. **A named roster with the harness in parentheses** so cross-harness
    delegation is visible in the transcript.
 3. **A numbered 13-step workflow**, with step 7 forbidding progress past a
-   `REVISE` verdict and step 13 writing the terminal `PUBLISHED` status only
-   after a human approval *and* a successful publish.
+   `REVISE` verdict, steps 8, 9 and 12 marked as the three gates, and step 13
+   writing the terminal `PUBLISHED` status only after a human approval *and* a
+   successful publish.
 4. **A visibility rule** — name the agent and the harness, "do not state the
    model name."
 5. **A disk-derived dashboard rule** — render only from a fresh
@@ -385,16 +445,30 @@ copying into your own supervisor:
 6. **A coordinator constraint** — report what sub-agents produced; do not add
    your own critique. The editor's verdict is the verdict.
 
+One prompt rule exists purely to serve gate 1, and it is the least obvious thing
+in the file: **step 9 must re-read the draft from disk with `read_artifact`
+before delegating.** Gate 1 invites the human to edit
+`artifacts/drafts/<slug>.md` while the approval card waits. Without the re-read
+the supervisor would hand `social_writer` its stale in-context copy, the human's
+edits would be silently dropped, and gate 1 would be theatre. The policy cannot
+enforce this — it can refuse an unapproved derivation, but it cannot tell which
+bytes were handed to a sub-agent — so this one genuinely rests on the prompt.
+
 The prompt also states two UX limits up front: no agent-configurable Start
 button exists, so a run begins with chat; and a whole-backlog run is not
-unattended because the $5.50 daily-cost ASK (then every $5) and five-articles-per-UTC-day
-ceiling can stop it. Its alternative stages steps 1–11 for all entries and
-publishes them one at a time.
+unattended — every entry needs three approvals, so five `READY` entries is
+fifteen approval cards, on top of which the $5.50 daily-cost ASK (then every $5)
+and the five-articles-per-UTC-day ceiling can stop it. Its alternative stages
+steps 1–11 for all entries, two gates each, then publishes them one at a time.
 
-Step 12 is the gate, and the prompt says the quiet part out loud: *never treat
-your own reasoning as the approval.* Step 13 is the honesty clause on the other
-side of it: `PUBLISHED` is a record of what shipped, so a denied, parked or
-failed publish leaves the entry at `APPROVED`.
+At all three gates the prompt says the quiet part out loud: *never treat your
+own reasoning as the approval.* It also gives each gate an explicit decline
+path, because "the human said no" is a normal outcome and an agent without one
+improvises: decline gate 1 and the entry stays `DRAFTED`; decline gate 2 and the
+article is `APPROVED` with no social copy, which is a legitimate end state, not
+a failure. Step 13 is the honesty clause on the far side of gate 3: `PUBLISHED`
+is a record of what shipped, so a denied, parked or failed publish leaves the
+entry at `APPROVED`.
 
 ---
 
@@ -500,18 +574,55 @@ guardrails
 
 ## Policy evaluation flow
 
-### Flow 1: `post_social` before the blog is approved
+### Flow 1: gate 1, signing off a draft
+
+1. Editor returns `PASS`. Supervisor calls
+   `update_backlog(slug="x", status="APPROVED")`.
+2. `publish_gate` R5 → **ASK**, naming `artifacts/drafts/x.md`. No other policy
+   has anything to say about `update_backlog`, so this is one reason.
+3. The call parks. The human reads the draft, edits the file, and approves.
+4. The tool runs. On `tool_result`, `publish_gate` appends `x` to
+   `_publish_gate_approved_slugs`.
+
+Step 4 is the only way that record is ever written, and step 3 is the only way
+to reach step 4. That is the whole interlock — every later rule reads a record
+that a human had to let through.
+
+Had the human declined: the engine withholds `state_updates` for an unapproved
+ASK, so there is no `tool_result` and no record. The entry stays `DRAFTED` and
+flows 2 and 3 both refuse.
+
+### Flow 2: gate 2, deriving social copy
+
+1. Supervisor calls `read_artifact(kind="draft", slug="x")` — ungated — to
+   pick up the human's edits.
+2. Supervisor calls `sys_session_send(agent="social_writer", ...)` with that
+   text.
+3. `publish_gate` R6 finds `x` in `_publish_gate_approved_slugs`, so it does not
+   DENY. It → **ASK**s, naming `x` because the slug appears in the payload.
+4. On approval, `social_writer` runs. The supervisor stages two variants with
+   `save_artifact(kind="social", slug="x", variant=...)`.
+5. R7 checks each: `x` is approved, so → **ALLOW**. No second prompt.
+6. On each `tool_result`, the policy records the staged variant against `x` in
+   `_publish_gate_ship_progress` — which is how R4 later knows this article
+   owes two posts.
+
+Had `x` not been approved, step 3 would **DENY** before `social_writer` ran, and
+step 5 would **DENY** too. Note the asymmetry: R6 refuses because *nothing* is
+signed, R7 refuses because *this slug* is not.
+
+### Flow 3: `post_social` before the blog is approved
 
 1. Supervisor calls `post_social(slug="x", channel="linkedin")`.
 2. `publish_gate` R1 finds no `APPROVED` record for `x` in `session_state`.
 3. **DENY.** Engine short-circuits — `guarded_tools` never needs to weigh in.
 4. The supervisor's prompt requires it to report the reason verbatim and stop.
 
-### Flow 2: a normal publish
+### Flow 4: a normal publish
 
 1. Supervisor calls `publish_content(slug="x")` after an editor `PASS`.
-2. `publish_gate` R1 passes (approved), R3 passes (under ceiling), R2 → **ASK**
-   with a slug-specific reason.
+2. `publish_gate` R1 passes — `x` is in the gate-1 record — R3 passes (under
+   ceiling), R2 → **ASK** with a slug-specific reason.
 3. `guarded_tools` → **ASK** with the blanket reason.
 4. Engine joins both into **one** pending approval.
 5. On approval, the tool runs; `publish_gate` records the slug against the
@@ -525,20 +636,21 @@ guardrails
    approved-slug record — `PUBLISHED` neither removes an `APPROVED` entry nor
    creates one.
 
-### Flow 3: the fourth article in one cycle
+### Flow 5: the sixth article in one cycle
 
-1. Three distinct slugs have already shipped today.
-2. The supervisor calls `publish_content(slug="d")` for a fourth slug.
-3. `publish_gate` R3 sees that `d` is not in the cycle's shipped set and the set
+1. Five distinct slugs have already shipped today (the shipped
+   `max_articles_per_cycle: 5`).
+2. The supervisor calls `publish_content(slug="f")` for a sixth slug.
+3. `publish_gate` R3 sees that `f` is not in the cycle's shipped set and the set
    is full, and fires before R2. **DENY** — the ceiling holds until the next
    cycle.
 
-Compare the call that is *not* refused: a `post_social` for one of those three
+Compare the call that is *not* refused: a `post_social` for one of those five
 slugs is at the same ceiling, but its slug is already in the set, so R3 skips it
-and R2 **ASK**s as usual. The in-flight article finishes; the fourth never
+and R2 **ASK**s as usual. The in-flight article finishes; the sixth never
 starts.
 
-### Flow 4: a `PUBLISHED` claim for a half-shipped article
+### Flow 6: a `PUBLISHED` claim for a half-shipped article
 
 1. `publish_content(slug="e")` succeeds; the staged `e-x.md` and
    `e-linkedin.md` posts are never posted.
@@ -576,8 +688,24 @@ The runner-local path also discards any `state_updates` a policy returns. A
 stateful rule that DENIED on absent state would therefore fire *permanently*
 there, making an approved post impossible. `publish_gate` detects that case via
 `conversation_id` — documented as `None` only in contexts with no engine — and
-defers, leaving the stateful decision to the server. The coarse `guarded_tools`
-brake still ASKs locally, so deferring never ships anything silently.
+defers, leaving the stateful decision to the server.
+
+What each rule loses locally:
+
+| rule | locally | still covered by |
+|---|---|---|
+| R1, R3 | defer | `guarded_tools` ASKs regardless |
+| R6 | the DENY defers, the ASK still fires | itself — gate 2 loses precision, not existence |
+| R7 | defers entirely | R6's ASK |
+| R4 | defers entirely | nothing |
+| R5 | **never defers** — it is stateless | itself |
+
+For gate 3, deferring never ships anything silently: the coarse brake ASKs
+either way. Gate 1 had no such luxury, which is the reason R5 was written
+stateless — it decides on the shape of the call, which both paths carry. Gate
+2 lands in between: R6's ASK survives, so a human is still consulted, but the
+ordering guarantee is gone.
 
 This is the one genuinely subtle thing in the example. If you write your own
-stateful policy, handle it.
+stateful policy, handle it — and note that "make the rule stateless" is a real
+option, not a cop-out, when the decision does not actually need history.
