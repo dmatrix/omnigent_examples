@@ -1,5 +1,5 @@
 ## build-content-factories
-- status: DRAFTED
+- status: PUBLISHED
 - title: How Omnigent Facilitates Building Agentic Content Factories
 - summary: Use the content_factory example as a reference for building a factory on Omnigent primitives: a supervisor that delegates to sub-agents running on different harnesses, a custom stateful policy that gates irreversible actions behind human approval, tools auto-discovered from tools/python/, and a two-tier artifact layout separating free staging work from anything that ships outward.
 - sources:
@@ -7,25 +7,23 @@
   - https://github.com/dmatrix/omnigent_examples/tree/main/examples/content_factory
 
 ## mlflow-auto-issue-detection
-- status: DRAFTED
-- title: Scheduled Agent Work
+- status: PUBLISHED
+- title: How MLflow Auto Issue Detection Helps Developers Triage Large Volumes of Traces 
 - summary: A common refrain among developers who are increasingly using coding agents is how to tackle large volume of traces? How can we unburden subject matter experts to plough through all the traces? The MLflow auto issue detection mitigates this by using agents to categorize issues and detect faulty patterns. Explain why this is important and how you can use MLflow to use it.
 
 - sources:
-  - https://github.com/mlflow/
-  - https://mlflow.org
   - https://mlflow.org/docs/latest/genai/eval-monitor/ai-insights/detect-issues/
-  - https://youtu.be/W-9nijX6ekE?t=111
+  - https://docs.databricks.com/aws/en/mlflow3/genai/tracing/observe-with-traces/analyze-traces
 
 ## contextual-policies
-- status: READY
+- status: DRAFTED
 - title: How Omnigent's Contextual Policies Gate Data, Not Just Tools
 - summary: Omnigent policies can evaluate runtime context and return ALLOW, ASK, or DENY decisions. This lets an agent distinguish safe work from actions that require a human decision.
 - sources:
   - https://github.com/omnigent-ai/omnigent
 
 ## cross-harness-delegation
-- status: READY
+- status: DRAFTED
 - title: One Supervisor, Multiple Harnesses: Omnigent Sub-Agent Delegation
 - summary: An Omnigent supervisor can delegate focused work to sub-agents configured with different execution harnesses. The supervisor coordinates the workflow while each worker stays scoped to its assigned role.
 - sources:
