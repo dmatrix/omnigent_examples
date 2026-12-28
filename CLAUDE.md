@@ -27,7 +27,14 @@ omnigent run examples/cross_harness_coding/
 omnigent run examples/harness_portability/
 omnigent run examples/slow_burn_guard/
 
-# Custom-policy examples: local ephemeral session required (see Known Issues)
+# content_factory: prefer the operator console. One command, and a real database,
+# so publish_gate's approval records survive across runs.
+uv pip install -e '.[console]'          # streamlit + httpx, once
+./examples/content_factory/console/factory up
+
+# Custom-policy examples: local ephemeral session required (see Known Issues).
+# For content_factory this works but throws its state away each run, so the
+# gates cannot be exercised across invocations.
 PYTHONPATH=$(pwd) omnigent run examples/content_factory/ --server local --no-session
 PYTHONPATH=$(pwd) omnigent run examples/telco_customer_agent/ --server local --no-session
 omnigent run examples/secure_code_assistant/ --server local --no-session   # no PYTHONPATH needed
@@ -111,17 +118,24 @@ examples/
 |   |   +-- social_writer/
 |   |       +-- config.yaml       #   X thread + LinkedIn post (claude-sdk)
 |   |-- policies/
-|   |   +-- publish_gate.py       #   Custom policy: R1-R4 publish rules (max_articles_per_cycle: 5)
+|   |   +-- publish_gate.py       #   Custom policy: four gates (R10/R11, R5, R8/R9, R1/R2) + R4
+|   |-- content_store.py          #   One path table + backlog parser; shared by tools AND console
+|   |-- console/                  #   Streamlit operator console
+|   |   |-- factory               #   The launcher: up / down / status / logs / restart-*
+|   |   |-- app.py                #   Four panels, the Run control, the gate cards
+|   |   +-- README.md             #   Console docs; design note in docs/content_factory_console.md
 |   |-- skills/blog-style/
 |   |   +-- SKILL.md              #   House style for the blog writer
-|   |-- tools/python/             #   6 tools; publish_content + post_social are guarded
+|   |-- tools/python/             #   8 tools; four guarded, two conditionally denied
 |   |   |-- read_backlog.py       #   Next READY feature + disk-derived dashboard
-|   |   |-- update_backlog.py     #   Status transitions (PUBLISHED is gated by R4)
-|   |   |-- save_artifact.py      #   Stage outline/draft/social/cycle log (free)
+|   |   |-- update_backlog.py     #   Status transitions (APPROVED asks, PUBLISHED checked by R4)
+|   |   |-- save_artifact.py      #   Stage outline/draft/social/cycle log
 |   |   |-- read_artifact.py      #   Read a staged artifact back (free)
+|   |   |-- request_outline_approval.py  # GATE 0: sign off the angle (GUARDED)
+|   |   |-- request_social_approval.py   # GATE 2b: sign off the copy (GUARDED)
 |   |   |-- publish_content.py    #   Promote draft to published/ (GUARDED)
 |   |   +-- post_social.py        #   Outbound post stub (GUARDED)
-|   |-- tests/                    #   pytest suite for the tools and the gate
+|   |-- tests/                    #   pytest suite: the factory, and the console
 |   +-- artifacts/                #   Factory output: outlines, drafts, social, published
 |-- cross_harness_coding/          # Cross-harness coding (Codex implements, Claude reviews)
 |   |-- config.yaml               #   Supervisor (claude-sdk), references sub-agents by name

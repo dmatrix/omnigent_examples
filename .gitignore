@@ -234,3 +234,6 @@ artifacts/
 
 # Claude Code local settings
 .claude/settings.json
+
+# Content factory console: server db, artifacts, logs, pidfiles, session cache
+.omnigent_console/

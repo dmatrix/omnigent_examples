@@ -1,0 +1,556 @@
+#!/usr/bin/env bash
+#
+# The content factory's single entry point.
+#
+#   factory up                 start backend + console, open the browser
+#   factory up --backend-only  server + host only (what the console's button calls)
+#   factory down               stop everything; refuses while a gate is pending
+#   factory status             the four preflight checks
+#   factory logs [-f] WHICH    tail server | host | console
+#   factory restart-backend    bounce server AND host, keeping the console up
+#   factory restart-ui         bounce only the console (e.g. after a theme change)
+#
+# Runnable from any directory: the repo root is derived from this script's own
+# location, never from the caller's cwd. That matters because the six factory
+# tools resolve content paths from the process cwd, so the server and runner must
+# both start at the repo root.
+#
+# Deliberately a plain shell script with no dependencies beyond curl and
+# python3: every step stays greppable and runnable by hand when debugging, and
+# `factory status` has to work before the console's own dependencies exist.
+
+set -uo pipefail
+
+# ── layout ────────────────────────────────────────────────────────────────────
+# console/ -> content_factory/ -> examples/ -> repo root
+REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/../../.." && pwd)"
+FACTORY="$REPO/examples/content_factory"
+# At the repo root, NOT under the agent dir: `materialize_bundle` copytrees the
+# whole agent directory into the uploaded bundle, so state written inside it
+# would be tarred up and would churn the bundle hash on every cycle.
+STATE="$REPO/.omnigent_console"
+LOGS="$STATE/logs"
+
+PORT="${FACTORY_PORT:-7700}"
+UI_PORT="${FACTORY_UI_PORT:-8501}"
+BASE="http://127.0.0.1:$PORT"
+AGENT_NAME="content_factory"
+APP="$FACTORY/console/app.py"
+
+# Prefer the repo's virtualenv: streamlit is installed there, not in the system
+# python3. FACTORY_PYTHON overrides for a different setup. The helper checks
+# (JSON parsing, health probes) only need the stdlib, so those keep using
+# python3 unconditionally -- `factory status` has to work before the console's
+# dependencies exist.
+if [ -n "${FACTORY_PYTHON:-}" ]; then
+  PY="$FACTORY_PYTHON"
+elif [ -x "$REPO/.venv/bin/python" ]; then
+  PY="$REPO/.venv/bin/python"
+else
+  PY="python3"
+fi
+
+SERVER_PID="$STATE/server.pid"
+UI_PID="$STATE/console.pid"
+LOCKDIR="$STATE/factory.lock.d"
+
+bold=$'\033[1m'; dim=$'\033[2m'; red=$'\033[31m'; grn=$'\033[32m'; ylw=$'\033[33m'; off=$'\033[0m'
+
+say()  { printf '%s\n' "$*"; }
+info() { printf '%s\n' "${dim}$*${off}"; }
+warn() { printf '%s\n' "${ylw}$*${off}" >&2; }
+die()  { printf '%s\n' "${red}error:${off} $*" >&2; exit 1; }
+
+# ── environment every child inherits ─────────────────────────────────────────
+# PYTHONPATH: the server resolves `examples.content_factory.policies.publish_gate`
+#   from sys.path at startup (_preregister_agent -> _validate_agent_policy_functions).
+# CONTENT_FACTORY_ROOT: content_store reads it, so the tools and the console can
+#   never disagree about which tree is the factory.
+# OMNIGENT_RUNNER_ENV_PASSTHROUGH: without it the host->runner env allowlist
+#   drops CONTENT_FACTORY_ROOT. This is the real mechanism behind CLAUDE.md's
+#   "tool subprocesses don't inherit shell env vars".
+# Deliberately NOT set: OMNIGENT_AUTH_ENABLED / OMNIGENT_AUTH_PROVIDER. A
+#   loopback bind with neither set gives OMNIGENT_LOCAL_SINGLE_USER=1 and the
+#   header-mode fallback to the reserved "local" user, so no credentials are
+#   needed. Setting them would flip this into accounts mode and 401 everything.
+export PYTHONPATH="$REPO${PYTHONPATH:+:$PYTHONPATH}"
+export CONTENT_FACTORY_ROOT="$FACTORY"
+# MCP_TOOL_TIMEOUT: INERT -- kept only as a fallback if a future CLI honours it.
+#   Do not treat this export as the fix; it is not. The problem it describes is
+#   real: the Claude CLI caps every MCP tool call at 420s ("hard wall-clock
+#   limit per call; progress notifications do not extend it"). An approval gate
+#   parks for up to ask_timeout (86,400s) at the policy layer, but the tool call
+#   CARRYING that gate dies at 7 minutes. The elicitation is torn down, the
+#   function_call is never committed to the transcript, and the session goes
+#   idle with nothing pending -- so the gate looks like it never happened.
+#   Observed on request_social_approval (12-14), update_backlog(APPROVED)
+#   (12-16), and twice on request_outline_approval for fanout-test-delta
+#   (12-18, 434s and 431s).
+#   Why this export does nothing: MCP_TOOL_TIMEOUT appears nowhere in omnigent
+#   or claude_agent_sdk, and the CLI did not honour it even with the value
+#   confirmed in its own process environment. An earlier version of this comment
+#   claimed it was the fix. It was not, and the ${MCP_TOOL_TIMEOUT:-...} form it
+#   first used was worse still -- a Claude Code session exports
+#   MCP_TOOL_TIMEOUT=420000 for its own servers, so the :- default silently
+#   deferred to 420000.
+#   THE ACTUAL FIX lives in the harness, not here: the claude-sdk executor now
+#   sets a "timeout" key on the Omnigent MCP server config, which the SDK
+#   forwards into the CLI's --mcp-config where it beats both this env var and
+#   the 420s default (omnigent/inner/claude_sdk_executor.py, constant
+#   _OMNIGENT_MCP_TOOL_TIMEOUT_MS). The codex harness has always done this --
+#   see codex_native/bridge.py's OMNIGENT_MCP_TOOL_TIMEOUT_S. Only the
+#   claude-sdk path was missing it.
+export MCP_TOOL_TIMEOUT="86400000"
+# The host->runner env allowlist drops anything not named here. CONTENT_FACTORY_ROOT
+# genuinely needs it; MCP_TOOL_TIMEOUT is listed only so the fallback above is not
+# silently stripped as well, should the CLI ever start reading it.
+export OMNIGENT_RUNNER_ENV_PASSTHROUGH="CONTENT_FACTORY_ROOT,MCP_TOOL_TIMEOUT"
+
+# ── small helpers ────────────────────────────────────────────────────────────
+have()      { command -v "$1" >/dev/null 2>&1; }
+api()       { curl -fsS --max-time 5 "$BASE$1" 2>/dev/null; }
+pid_alive() { [ -f "$1" ] && kill -0 "$(cat "$1" 2>/dev/null)" 2>/dev/null; }
+
+jq_py() { python3 -c "$1" 2>/dev/null; }
+
+server_up()   { api /v1/info >/dev/null; }
+
+# Is the server on $PORT *ours*? Only if it serves the content_factory agent.
+# Never adopt a foreign server: it would have no publish_gate and would run a
+# different bundle under our console.
+agent_ok() {
+  api /v1/agents | jq_py '
+import json,sys
+d=json.load(sys.stdin)
+rows=d.get("data") or d.get("agents") or (d if isinstance(d,list) else [])
+sys.exit(0 if any((r or {}).get("name")=="'"$AGENT_NAME"'" for r in rows) else 1)'
+}
+
+host_ok() {
+  api /v1/hosts | jq_py '
+import json,sys
+d=json.load(sys.stdin)
+rows=d.get("data") or d.get("hosts") or (d if isinstance(d,list) else [])
+sys.exit(0 if any((r or {}).get("status")=="online" for r in rows) else 1)'
+}
+
+# Total parked approvals across sessions. Used to refuse a shutdown that would
+# drop a gate card the operator still has to answer.
+pending_gates() {
+  api /v1/sessions?limit=100 | jq_py '
+import json,sys
+d=json.load(sys.stdin)
+rows=d.get("data") or d.get("sessions") or (d if isinstance(d,list) else [])
+print(sum((r or {}).get("pending_elicitations_count") or 0 for r in rows))' || printf '0'
+}
+
+session_line() {
+  # Must agree with ConsoleRuntime.find_session: NEWEST unarchived session
+  # carrying the label, not whichever row the server happens to return first.
+  # While this took the first row, `factory status` named one session while the
+  # browser drove another, and every diagnosis read the wrong transcript. Extra
+  # labelled sessions are reported too: an older one can still be running and
+  # holding gates the console will not show.
+  #
+  # No escaped quotes inside the f-string expression: that is a SyntaxError on
+  # the python3 versions this has to run against.
+  api "/v1/sessions?limit=100" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+rows=d.get("data") or d.get("sessions") or (d if isinstance(d,list) else [])
+hits=[]
+for r in rows:
+    labels=(r or {}).get("labels") or {}
+    if labels.get("console")!="content_factory":
+        continue
+    if r.get("archived"):
+        continue
+    if not (r.get("session_id") or r.get("id")):
+        continue
+    hits.append(r)
+hits.sort(key=lambda r: r.get("created_at") or 0, reverse=True)
+if not hits:
+    print("none yet - created on first Run Cycle")
+else:
+    r=hits[0]
+    sid=r.get("session_id") or r.get("id")
+    n=r.get("pending_elicitations_count") or 0
+    extra=""
+    if len(hits)>1:
+        extra=" [+%d other labelled session(s) - archive them]" % (len(hits)-1)
+    print("%s  (pending gates: %s)%s" % (sid, n, extra))
+' 2>/dev/null || printf 'unknown\n'
+}
+
+wait_for() {  # wait_for <seconds> <fn> <what>
+  local deadline=$(( $(date +%s) + $1 ))
+  until "$2"; do
+    [ "$(date +%s)" -ge "$deadline" ] && return 1
+    sleep 0.4
+  done
+  return 0
+}
+
+# ── single-flight lock ───────────────────────────────────────────────────────
+# Two console tabs pressing "Start backend", or an `up` racing a `down`, must not
+# interleave. Implemented with mkdir rather than flock(1): flock is a Linux
+# util-linux tool and does not exist on macOS, where `flock -n 9 || die` would
+# fail "command not found" on EVERY invocation and refuse to start anything.
+# mkdir is atomic on every POSIX filesystem, and recording the owner pid lets a
+# lock left behind by a crashed run be reclaimed instead of wedging the script.
+release_lock() { [ -n "${_locked:-}" ] && rm -rf "$LOCKDIR"; }
+
+acquire_lock() {
+  mkdir -p "$STATE"
+  if mkdir "$LOCKDIR" 2>/dev/null; then
+    _locked=1; echo $$ >"$LOCKDIR/pid"; trap release_lock EXIT INT TERM; return 0
+  fi
+  local owner; owner="$(cat "$LOCKDIR/pid" 2>/dev/null || true)"
+  if [ -z "$owner" ] || ! kill -0 "$owner" 2>/dev/null; then
+    warn "clearing a stale lock from pid ${owner:-unknown}"
+    rm -rf "$LOCKDIR"
+    if mkdir "$LOCKDIR" 2>/dev/null; then
+      _locked=1; echo $$ >"$LOCKDIR/pid"; trap release_lock EXIT INT TERM; return 0
+    fi
+  fi
+  die "another factory command is already running (pid ${owner:-unknown}).
+  If that is wrong, remove $LOCKDIR"
+}
+
+# ── preconditions ────────────────────────────────────────────────────────────
+check_preconditions() {  # $1 = "with-ui" | "backend-only"
+  have curl     || die "curl not found."
+  have python3  || die "python3 not found."
+  have omnigent || die "omnigent not on PATH. Run the Omnigent install, then: omnigent setup"
+  [ -f "$FACTORY/config.yaml" ] || die "no agent config at $FACTORY/config.yaml"
+  [ -f "$FACTORY/content_store.py" ] || die "no content_store.py at $FACTORY (stale checkout?)"
+  if [ "$1" = "with-ui" ]; then
+    [ -f "$APP" ] || die "console app not found at $APP"
+    "$PY" -c 'import streamlit' 2>/dev/null || die \
+"streamlit not installed in $PY.
+  Install the console extra, then retry:
+      uv pip install -e '.[console]'
+  Or start just the backend:
+      $0 up --backend-only"
+  fi
+}
+
+# ── start / stop ─────────────────────────────────────────────────────────────
+start_server() {
+  if server_up; then
+    if agent_ok; then
+      info "server already up on :$PORT (serving $AGENT_NAME) - reusing"
+      warn "NOTE: reusing a running server does not reload the bundle. Agent
+  config, prompt, policy and tool changes are read at server startup only, so
+  if you edited any of those, stop it first:
+      $0 restart-backend"
+      return 0
+    fi
+    die "port $PORT is serving a DIFFERENT Omnigent server (no $AGENT_NAME agent).
+  That server was not started by this script and may belong to \`omnigent run\`.
+  Either stop it, or pick another port:
+      FACTORY_PORT=7701 $0 up"
+  fi
+
+  mkdir -p "$LOGS"
+  info "starting server on :$PORT"
+  # --agent pre-registers the bundle at startup via _preregister_agent, which
+  # loads the spec with enforce_handler_allowlist=False. That is the ONLY route
+  # that accepts this agent's custom publish_gate policy and its server-side
+  # tool files; every upload path rejects both.
+  #
+  # Explicit --port and --database-uri also make _is_canonical_local_server
+  # false, so this server neither registers in nor is hijacked via
+  # ~/.omnigent/local_server.pid.
+  #
+  # NOT `omnigent server --background`: that discards every flag and calls
+  # ensure_local_omnigent_server(), whose spawn passes no --agent at all.
+  ( cd "$REPO" && nohup omnigent server \
+      --host 127.0.0.1 --port "$PORT" \
+      --database-uri "sqlite:///$STATE/console.db" \
+      --artifact-location "$STATE/artifacts" \
+      --agent "examples/content_factory/" \
+      >>"$LOGS/server.log" 2>&1 & echo $! >"$SERVER_PID" )
+
+  if ! wait_for 45 server_up; then
+    warn "server did not come up within 45s. Last lines of $LOGS/server.log:"
+    tail -n 25 "$LOGS/server.log" >&2
+    die "server failed to start"
+  fi
+  if ! wait_for 20 agent_ok; then
+    warn "server is up but the $AGENT_NAME agent did not register. Log tail:"
+    tail -n 25 "$LOGS/server.log" >&2
+    die "agent registration failed (policy import error? PYTHONPATH=$REPO)"
+  fi
+}
+
+start_host() {
+  if host_ok; then info "host already online - reusing"; return 0; fi
+  info "connecting host (runner) to :$PORT"
+  # An explicit --server URL makes this remote_mode, so the daemon connects to
+  # OUR server rather than spawning its own (which would carry no --agent).
+  # The runner is spawned with cwd=<workspace>, and the session sets workspace
+  # to the repo root, which is what makes the tools' os.getcwd() paths resolve.
+  ( cd "$REPO" && omnigent host --background --non-interactive --no-open \
+      --server "$BASE" >>"$LOGS/host.log" 2>&1 )
+  if ! wait_for 45 host_ok; then
+    warn "no host came online within 45s. Last lines of $LOGS/host.log:"
+    tail -n 25 "$LOGS/host.log" >&2
+    die "host failed to connect"
+  fi
+}
+
+start_ui() {
+  if pid_alive "$UI_PID"; then
+    info "console already running (pid $(cat "$UI_PID")) - reusing"
+    return 0
+  fi
+  mkdir -p "$LOGS"
+  info "starting console on :$UI_PORT"
+  # Theme passed explicitly rather than relying on defaults: theme.primaryColor
+  # is unset out of the box, so the primary buttons (Run Cycle, Start backend)
+  # are not guaranteed to be Streamlit's signature red. These values are the
+  # ones the mockups were designed against.
+  ( cd "$REPO" && nohup "$PY" -m streamlit run "$APP" \
+      --server.port "$UI_PORT" --server.address 127.0.0.1 \
+      --server.headless true --browser.gatherUsageStats false \
+      --theme.base light \
+      --theme.primaryColor "#FF4B4B" \
+      --theme.backgroundColor "#FFFFFF" \
+      --theme.secondaryBackgroundColor "#F0F2F6" \
+      --theme.textColor "#31333F" \
+      >>"$LOGS/console.log" 2>&1 & echo $! >"$UI_PID" )
+  sleep 1.5
+  pid_alive "$UI_PID" || { tail -n 20 "$LOGS/console.log" >&2; die "console failed to start"; }
+  have open && open "http://127.0.0.1:$UI_PORT" >/dev/null 2>&1 || true
+}
+
+ui_port_free() { ! (command -v lsof >/dev/null && lsof -ti "tcp:$UI_PORT" -sTCP:LISTEN >/dev/null 2>&1); }
+
+stop_ui() {
+  if pid_alive "$UI_PID"; then
+    kill "$(cat "$UI_PID")" 2>/dev/null && info "console stopped"
+  fi
+  rm -f "$UI_PID"
+  # Wait for the port, not just the pid. Streamlit takes a moment to release
+  # the socket, and a restart that races it fails with "Port is not available".
+  # Also catches a console started outside this script, whose pid we never
+  # recorded -- killing a pidfile we do not own would otherwise leave the port
+  # held and the restart broken.
+  if ! wait_for 10 ui_port_free; then
+    if command -v lsof >/dev/null; then
+      local holders; holders="$(lsof -ti "tcp:$UI_PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+      if [ -n "$holders" ]; then
+        warn "port $UI_PORT still held by pid(s) $holders - stopping them"
+        # shellcheck disable=SC2086
+        kill $holders 2>/dev/null
+        wait_for 10 ui_port_free || warn "port $UI_PORT did not free"
+      fi
+    fi
+  fi
+}
+
+# -sTCP:LISTEN is load-bearing, not a tidy-up. Without it `lsof -ti tcp:7700`
+# also returns every process with an open *connection* to the port, so the
+# "port still held" branch below kills the console and the runners along with
+# the server. Observed live: the bare form returned 4 pids (console 46266,
+# runners 46211/47587, listener 62124) and a restart-backend took the whole
+# stack down. It matters in the *_port_free predicates too -- a client holding
+# a keepalive connection would otherwise read as "port not free" forever.
+server_port_free() { ! (command -v lsof >/dev/null && lsof -ti "tcp:$PORT" -sTCP:LISTEN >/dev/null 2>&1); }
+
+# Stop the server and report honestly whether it is actually gone.
+# Returns non-zero if port $PORT is still held, so callers can refuse to
+# pretend a restart happened.
+#
+# Why this is not just `kill $(cat server.pid)`: the pidfile records `$!` of
+# the backgrounding wrapper, NOT the process that ends up listening. Observed
+# live -- pidfile 30466, listener 30467. So the kill "succeeded", the server
+# survived, start_server found the port busy and said "already up - reusing",
+# and `restart-backend` silently became a no-op. Every policy, prompt and tool
+# edit stayed unloaded for hours while the symptoms looked like application
+# bugs. The server also ignores SIGTERM often enough that SIGKILL has to be
+# part of the sequence.
+#
+# Same shape as stop_ui, which already had to learn this for the Streamlit
+# port.
+stop_backend() {
+  # Stop the host BEFORE the server, and always both. A runner that outlives its
+  # server stays parked on an approval for up to ask_timeout (86,400s default)
+  # with no process able to answer it - the one path that really does end in a
+  # silent auto-deny.
+  # --server is required, not cosmetic. `omnigent host stop` with no target
+  # uses the configured default server, and once `omnigent login` has pointed
+  # that at a remote workspace the stop goes there instead of here: it logged
+  # "No matching host daemon found" while the local daemon kept running, so
+  # restart-backend left a stale host attached to a replaced server. start_host
+  # above already passes --server "$BASE"; the stop has to match it.
+  omnigent host stop --server "$BASE" >>"$LOGS/host.log" 2>&1 \
+    && info "host stopped" || true
+
+  if pid_alive "$SERVER_PID"; then
+    kill "$(cat "$SERVER_PID")" 2>/dev/null && info "server pidfile process stopped"
+  fi
+  rm -f "$SERVER_PID"
+
+  # The pid above may have been a wrapper. The port is the truth.
+  if wait_for 8 server_port_free; then
+    info "server stopped (port $PORT free)"
+    return 0
+  fi
+  if ! command -v lsof >/dev/null; then
+    warn "port $PORT still in use and lsof is unavailable - cannot verify"
+    return 1
+  fi
+
+  local holders
+  holders="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+  if [ -n "$holders" ]; then
+    warn "port $PORT still held by pid(s) $holders - stopping them"
+    # shellcheck disable=SC2086
+    kill $holders 2>/dev/null
+    wait_for 8 server_port_free && { info "server stopped"; return 0; }
+
+    holders="$(lsof -ti "tcp:$PORT" -sTCP:LISTEN 2>/dev/null | tr '\n' ' ')"
+    if [ -n "$holders" ]; then
+      warn "pid(s) $holders ignored SIGTERM - sending SIGKILL"
+      # shellcheck disable=SC2086
+      kill -9 $holders 2>/dev/null
+      wait_for 8 server_port_free && { info "server stopped (SIGKILL)"; return 0; }
+    fi
+  fi
+
+  warn "port $PORT is STILL held. The server was NOT stopped, so a restart
+  would silently reuse the old process and none of your agent, policy or
+  prompt changes would load. Inspect it with:
+      lsof -nP -iTCP:$PORT -sTCP:LISTEN"
+  return 1
+}
+
+summary() {
+  say ""
+  say "  ${bold}Content Factory${off}"
+  say "    console    http://127.0.0.1:$UI_PORT$( pid_alive "$UI_PID" && printf '   (pid %s)' "$(cat "$UI_PID")" )"
+  say "    server     $BASE$( pid_alive "$SERVER_PID" && printf '   (pid %s)' "$(cat "$SERVER_PID")" )"
+  say "    host       $( host_ok && printf 'online' || printf 'offline' )"
+  say "    session    $(session_line)"
+  say "    content    $CONTENT_FACTORY_ROOT"
+  say "    state      $STATE  ${dim}(console.db, artifacts, logs)${off}"
+  say "    stop       $0 down"
+  say ""
+}
+
+# ── subcommands ──────────────────────────────────────────────────────────────
+cmd_up() {
+  [ -n "${_locked:-}" ] || acquire_lock
+  local backend_only=0
+  [ "${1:-}" = "--backend-only" ] && backend_only=1
+  mkdir -p "$LOGS"
+  check_preconditions "$( [ $backend_only -eq 1 ] && echo backend-only || echo with-ui )"
+  start_server
+  start_host
+  [ $backend_only -eq 1 ] || start_ui
+  summary
+}
+
+cmd_down() {
+  acquire_lock
+  local force=0
+  [ "${1:-}" = "--force" ] && force=1
+  if [ $force -eq 0 ] && server_up; then
+    local n; n="$(pending_gates)"
+    if [ "${n:-0}" -gt 0 ]; then
+      die "$n approval gate(s) are waiting for you.
+  Stopping now abandons them unapproved: the parked call dies with the runner,
+  and nothing it guarded was written. Answer them in the console first, or:
+      $0 down --force"
+    fi
+  fi
+  stop_ui
+  stop_backend
+  say "stopped."
+}
+
+cmd_status() {
+  local ok=0
+  printf '  %-9s ' "server"
+  if server_up; then printf '%sup%s    %s\n' "$grn" "$off" "$BASE"; else printf '%sdown%s   %s\n' "$red" "$off" "$BASE"; ok=1; fi
+  printf '  %-9s ' "agent"
+  if server_up && agent_ok; then printf '%sok%s     %s\n' "$grn" "$off" "$AGENT_NAME"
+  else printf '%smissing%s  server started without --agent?\n' "$red" "$off"; ok=1; fi
+  printf '  %-9s ' "host"
+  if server_up && host_ok; then printf '%sonline%s\n' "$grn" "$off"
+  else printf '%soffline%s  omnigent host --background --server %s\n' "$red" "$off" "$BASE"; ok=1; fi
+  printf '  %-9s ' "console"
+  if pid_alive "$UI_PID"; then printf '%sup%s     http://127.0.0.1:%s\n' "$grn" "$off" "$UI_PORT"
+  else printf '%sdown%s   %s up\n' "$ylw" "$off" "$0"; ok=1; fi
+  if server_up; then
+    printf '  %-9s %s\n' "session" "$(session_line)"
+    printf '  %-9s %s\n' "gates" "$(pending_gates) awaiting approval"
+  fi
+  printf '  %-9s %s\n' "content" "$CONTENT_FACTORY_ROOT"
+  return $ok
+}
+
+cmd_logs() {
+  local follow=""
+  [ "${1:-}" = "-f" ] && { follow="-f"; shift; }
+  local which="${1:-server}"
+  case "$which" in
+    server|host|console) ;;
+    *) die "logs: expected server | host | console, got '$which'" ;;
+  esac
+  local file="$LOGS/$which.log"
+  [ -f "$file" ] || die "no log yet at $file"
+  # shellcheck disable=SC2086
+  tail -n 80 $follow "$file"
+}
+
+cmd_restart_ui() {
+  acquire_lock
+  # Safe at any time, including mid-cycle and with a gate open: the turn and the
+  # parked approval both live server-side, so only the browser view is replaced.
+  # Needed whenever a --theme.* flag changes, since those are read at launch.
+  stop_ui
+  sleep 0.5
+  check_preconditions with-ui
+  start_ui
+  summary
+}
+
+cmd_restart_backend() {
+  acquire_lock
+  local n=0
+  server_up && n="$(pending_gates)"
+  if [ "${n:-0}" -gt 0 ] && [ "${1:-}" != "--force" ]; then
+    die "$n approval gate(s) are waiting. A restart loses the card.
+  Answer them first, or: $0 restart-backend --force"
+  fi
+  # Refuse rather than report a no-op as success. When this silently reused a
+  # surviving server, every prompt/policy/tool edit stayed unloaded and the
+  # stale behaviour looked like an application bug for hours.
+  if ! stop_backend; then
+    die "refusing to restart: the old server is still listening on :$PORT.
+  Reusing it would load NONE of your agent, policy or prompt changes.
+  Stop it by hand, then retry:
+      lsof -nP -iTCP:$PORT -sTCP:LISTEN
+      kill -9 <pid>"
+  fi
+  sleep 1
+  cmd_up --backend-only
+}
+
+usage() {
+  sed -n '3,15p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'
+}
+
+case "${1:-up}" in
+  up)              shift || true; cmd_up "${1:-}" ;;
+  down)            shift || true; cmd_down "${1:-}" ;;
+  status)          cmd_status ;;
+  logs)            shift || true; cmd_logs "$@" ;;
+  restart-backend) shift || true; cmd_restart_backend "${1:-}" ;;
+  restart-ui)      cmd_restart_ui ;;
+  -h|--help|help)  usage ;;
+  *) die "unknown command '${1}'. Try: $0 --help" ;;
+esac

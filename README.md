@@ -21,7 +21,7 @@ Databricks-hosted Omnigent Server.
 
 This repository contains example agent configurations for the [Omnigent](https://github.com/omnigent) meta-harness. Each example defines a [Custom Omnigent AI agent](https://omnigent.ai/docs/use/custom-agents) in YAML -- specifying the executor, system prompt, contextual and custom policies, skills, and tools. Six examples demonstrate different patterns, each using [session-based contextual policies](https://www.databricks.com/blog/contextual-policies-omnigent-using-session-state-better-govern-ai-agents) and the meta-harness for orchestrating agents and secured execution:
 
-1. **[Content Factory](examples/content_factory/README.md)** -- an agentic software factory across two harnesses: a Claude supervisor pulls a feature from a backlog, a Codex `blog_writer` drafts, a Claude `editor` returns PASS/REVISE/REJECT, a Claude `social_writer` derives short-form copy. Drafting is unattended; publishing and outbound posting stop at a custom stateful `publish_gate`. Scheduling itself is approval-gated too.
+1. **[Content Factory](examples/content_factory/README.md)** -- an agentic software factory across two harnesses: a Claude supervisor pulls a feature from a backlog, a Codex `blog_writer` outlines and drafts, a Claude `editor` returns PASS/REVISE/REJECT, a Claude `social_writer` derives short-form copy. Outlining, drafting and editing are unattended; the angle, the draft, the short-form copy and anything outbound each stop at a custom stateful `publish_gate`. Scheduling itself is approval-gated too. Ships with a [Streamlit operator console](examples/content_factory/console/README.md) that starts the whole backend with one command and renders each gate as a card beside the artifact it is about.
 2. **[Cross-Harness Coding](examples/cross_harness_coding/README.md)** -- multi-harness delegation (Codex implements, Claude reviews, one shared session)
 3. **[Harness Portability](examples/harness_portability/README.md)** -- one supervisor, four inspectors, four harnesses: a Code Project Health Inspector with Claude SDK, Codex, Pi, and Hermes sub-agents, including MLflow tracing of Claude and Codex.
 4. **[Secure Code Assistant](examples/secure_code_assistant/README.md)** -- session-based information flow control blocks web search after private code read, blocks file writes after web content reads, and enforces ALLOW, DENY, ASK policy guardrails, and budget control costs at session level.
@@ -130,10 +130,20 @@ export $(grep OPENAI_API_KEY .env | tr -d '"')
 omnigent run examples/slow_burn_guard/
 ```
 
+`content_factory` also ships an operator console, which is the better way to run
+it: one command brings up a server that accepts the custom policy, so gate
+approvals actually persist across runs rather than being thrown away with the
+ephemeral session.
+
+```bash
+uv pip install -e '.[console]'
+./examples/content_factory/console/factory up
+```
+
 The other three use custom policy handlers and need a local ephemeral session:
 
 ```bash
-# Content Factory -- backlog -> draft -> edit -> social, gated at publish
+# Content Factory -- backlog -> outline -> draft -> edit -> social, gated four times
 PYTHONPATH=$(pwd) omnigent run examples/content_factory/ --server local --no-session
 
 # Telco Customer Agent -- PII/financial policy labels
@@ -356,7 +366,7 @@ Every example here is a **directory bundle**: a directory containing `config.yam
 
 | Bundle | Sub-agents | Custom tools | Custom policy | Skills |
 |---|---|---|---|---|
-| `content_factory/` | 3 (`blog_writer`, `editor`, `social_writer`) | 6 | `publish_gate` | `blog-style` |
+| `content_factory/` | 3 (`blog_writer`, `editor`, `social_writer`) | 8 | `publish_gate` | `blog-style` |
 | `cross_harness_coding/` | 2 (`impl_worker`, `review_worker`) | -- | -- | -- |
 | `harness_portability/` | 4 inspectors | -- | -- | -- |
 | `secure_code_assistant/` | -- | 2 | -- | -- |
@@ -393,13 +403,17 @@ omnigent_examples/
 |   |   |   |-- editor/config.yaml           #   PASS/REVISE/REJECT (claude-sdk) + read_local_file
 |   |   |   +-- social_writer/config.yaml    #   X thread + LinkedIn post (claude-sdk)
 |   |   |-- policies/
-|   |   |   +-- publish_gate.py              #   Custom policy: R1-R4 publish rules
+|   |   |   +-- publish_gate.py              #   Custom policy: the four gates + R4's check
+|   |   |-- content_store.py                 #   One path table + backlog parser, shared with the console
+|   |   |-- console/                         #   Streamlit operator console + the `factory` launcher
 |   |   |-- skills/blog-style/SKILL.md       #   House style for the blog writer
-|   |   |-- tools/python/                    #   6 tools, two of them guarded
+|   |   |-- tools/python/                    #   8 tools, four of them guarded
 |   |   |   |-- read_backlog.py              #   Next READY feature + disk-derived dashboard
 |   |   |   |-- update_backlog.py            #   Status transitions (PUBLISHED is gated)
 |   |   |   |-- save_artifact.py             #   Stage outline/draft/social/cycle log (free)
 |   |   |   |-- read_artifact.py             #   Read a staged artifact back (free)
+|   |   |   |-- request_outline_approval.py  #   GATE 0: human signs off the angle (GUARDED)
+|   |   |   |-- request_social_approval.py   #   GATE 2b: human signs off the copy (GUARDED)
 |   |   |   |-- publish_content.py           #   Promote draft to published/ (GUARDED)
 |   |   |   +-- post_social.py               #   Outbound post stub (GUARDED)
 |   |   |-- tests/                           #   pytest suite for the tools and the gate
