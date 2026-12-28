@@ -7,9 +7,24 @@ from datetime import datetime, timezone
 
 from omnigent_client.tools import tool
 
+# ``content_store`` holds the one copy of the factory's path and parsing rules.
+# It lives at the bundle root, not in this directory, because every ``.py`` here
+# is imported as a tool at agent load time. The tool subprocess imports this
+# file via ``spec_from_file_location`` with ``sys.path[0]`` set to
+# ``omnigent/tools/``, so neither a sibling nor a relative import resolves:
+# prefer the dotted path the policy also uses (needs ``PYTHONPATH=<repo root>``,
+# which the console launcher exports), and fall back to putting the bundle root
+# on ``sys.path``. The fallback only affects *import* resolution -- the content
+# root itself still comes from ``CONTENT_FACTORY_ROOT`` or the cwd, never from
+# ``__file__``, which in a runner points into a frozen agent-cache copy.
+try:
+    from examples.content_factory import content_store as cs
+except ImportError:  # pragma: no cover - depends on how the runner was started
+    import sys as _sys
+    from pathlib import Path as _Path
 
-def _artifacts_path() -> str:
-    return os.path.join(os.getcwd(), "examples", "content_factory", "artifacts")
+    _sys.path.insert(0, str(_Path(__file__).resolve().parents[2]))
+    import content_store as cs
 
 
 # Separator written before an appended cycle entry, so a day with several
@@ -17,7 +32,7 @@ def _artifacts_path() -> str:
 _CYCLE_ENTRY_SEPARATOR = "\n---\n\n*Cycle entry: `{slug}` — {timestamp}*\n\n"
 
 
-def _cycle_entry_separator(path: str, slug: str) -> str:
+def _cycle_entry_separator(path, slug: str) -> str:
     """Build the break that precedes an appended cycle entry.
 
     Prepends a newline only when the existing log does not already end with
@@ -38,6 +53,10 @@ def _cycle_entry_separator(path: str, slug: str) -> str:
 def save_artifact(kind: str, slug: str, content: str, variant: str = "") -> dict:
     """Save a staged artifact locally.
 
+    Resolves through ``content_store.artifact_path`` -- the same table
+    ``read_artifact`` reads through, so a write and its matching read cannot
+    land in different places.
+
     :param kind: Artifact kind: cycle, outline, draft, social, or dashboard.
     :param slug: Backlog slug associated with the artifact.
     :param content: Markdown content to save.
@@ -51,28 +70,18 @@ def save_artifact(kind: str, slug: str, content: str, variant: str = "") -> dict
         as before. ``dashboard`` also overwrites because it is a current-state
         snapshot at ``artifacts/dashboard.md``.
     """
-    artifacts = _artifacts_path()
-    if kind == "cycle":
-        path = os.path.join(artifacts, "cycles", f"{datetime.now(timezone.utc):%Y-%m-%d}-cycle.md")
-    elif kind == "outline":
-        path = os.path.join(artifacts, "outlines", f"{slug}.md")
-    elif kind == "draft":
-        path = os.path.join(artifacts, "drafts", f"{slug}.md")
-    elif kind == "social" and variant in ("x", "linkedin"):
-        path = os.path.join(artifacts, "social", f"{slug}-{variant}.md")
-    elif kind == "dashboard":
-        path = os.path.join(artifacts, "dashboard.md")
-    else:
+    path = cs.artifact_path(cs.content_root(), kind, slug, variant)
+    if path is None:
         return {
             "error": "kind must be cycle, outline, draft, dashboard, or social with variant x or linkedin"
         }
 
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    path.parent.mkdir(parents=True, exist_ok=True)
     if kind == "cycle":
         # Cycle logs are keyed by UTC date, and a day can run more than one
         # cycle. Truncating here destroyed every earlier entry for the day, so
         # the log is appended instead and each entry is separated.
-        existing_bytes = os.path.getsize(path) if os.path.isfile(path) else 0
+        existing_bytes = path.stat().st_size if path.is_file() else 0
         with open(path, "a", encoding="utf-8", newline="") as artifact_file:
             if existing_bytes:
                 artifact_file.write(_cycle_entry_separator(path, slug))
@@ -82,4 +91,4 @@ def save_artifact(kind: str, slug: str, content: str, variant: str = "") -> dict
         # overwritten: revised state replaces the older snapshot.
         with open(path, "w", encoding="utf-8", newline="") as artifact_file:
             artifact_file.write(content)
-    return {"path": path, "bytes": os.path.getsize(path), "kind": kind}
+    return {"path": str(path), "bytes": path.stat().st_size, "kind": kind}

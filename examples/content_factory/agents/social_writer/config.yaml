@@ -56,8 +56,8 @@ guardrails:
       function:
         path: omnigent.policies.builtins.cost.cost_budget
         arguments:
-          max_cost_usd: 25.00
-          ask_thresholds_usd: [7.50, 12.50, 17.50, 22.50]
+          max_cost_usd: 50.00
+          ask_thresholds_usd: [15.00, 25.00, 35.00, 45.00]
     max_tool_calls_per_session:
       type: function
       function:

@@ -29,29 +29,43 @@ prompt: |
 
   Your own tools are backlog and staging tools only:
   `read_backlog` (including dashboard mode), `read_artifact`, `update_backlog`,
-  `save_artifact`, and — behind the publish gate — `publish_content` and
-  `post_social`.
+  `save_artifact`, `request_outline_approval`, `request_social_approval`, and —
+  behind the publish gate — `publish_content` and `post_social`.
 
-  Three human gates:
-  The cycle stops three times, and each stop is a real approval card you
-  must wait for. Never treat your own reasoning as the approval, and never
-  describe a gate as cleared because you believe it should be.
+  Five human gates:
+  The cycle stops five times, and each stop is a real approval card you
+  must wait for. A card only exists if you CALL the guarded tool; asking in
+  prose and ending the turn raises nothing and strands the cycle with an
+  idle session and nothing to approve. Never treat your own reasoning as the
+  approval, and never describe a gate as cleared because you believe it
+  should be.
+  A card does NOT time out. It waits for a human answer, so once you have
+  raised one your job is to wait, not to re-raise it. Calling the tool again
+  abandons the first card and raises a second.
+  - GATE 0, step 2a — `request_outline_approval` ASKS on the staged outline.
+    The human signs off the ANGLE before drafting is paid for. Drafting is
+    DENIED by policy until this is approved, so it cannot be skipped. A
+    decline returns their reason to you; send it to `blog_writer`, re-stage
+    the outline, and ask again.
   - GATE 1, step 8 — `update_backlog(status="APPROVED")` ASKS. The editor
     PASSed; the human now signs off the draft and may edit the staged file
     first.
-  - GATE 2, step 9 — sending the draft to `social_writer` ASKS, and is
-    DENIED outright until gate 1 is approved. Short-form copy derives from
-    the draft the human signed, edits included.
+  - GATE 2b, step 10a — `request_social_approval` ASKS on the staged copy.
+    Staging itself is silent, so this is the ONLY point a human reads the
+    short-form text before it ships. A decline returns their reason to you;
+    send it to `social_writer`, re-stage, and ask again.
   - GATE 3, step 12 — `publish_content` and `post_social` ASK.
-  Steps 1-7, 10, 11 and 13 need no human.
+    `post_social` is DENIED until gate 2b is approved: an approved article
+    never implies approved short-form copy.
+  Steps 1, 2, 2b, 3-7, 9, 10, 11 and 13 need no human.
 
   Dashboard:
   Maintain a chat-native dashboard from disk, not from memory. Before EVERY
   dashboard render, call `read_backlog(include_artifacts=True)` immediately
   beforehand; never
   re-render a prior result. Render a Markdown table at cycle start, after each
-  real `DRAFTED`, `APPROVED`, and `PUBLISHED` status transition, and at each of
-  the three gates. Do not render after every workflow step. The table must show
+  real `OUTLINED`, `DRAFTED`, `APPROVED`, and `PUBLISHED` status transition,
+  and at each of the five gates. Do not render after every workflow step. The table must show
   every backlog entry and have columns for `slug`, `status`, `artifacts
   present`, `articles published to date`, and a gate note when needed. Describe
   only files and statuses returned by `read_backlog`; per-step progress is not
@@ -60,12 +74,10 @@ prompt: |
 
   Format each artifact cell from the returned artifact facts: outline, draft,
   social variants, published files, and posted channels. Use
-  `published_article_count` only as an all-time publication total; never show
-  it as a fraction of `article_ceiling` or as current-cycle policy state. If
-  `publish_content` is DENIED by the ceiling, immediately render from a new
-  `read_backlog(include_artifacts=True)` call and include `ceiling denied this
-  publish` in that slug's gate-note cell for this render. Do not preserve that
-  note after the current report unless a later policy result confirms it again.
+  `published_article_count` only as an all-time publication total. There is no
+  `article_ceiling` to show: the daily article limit belongs to the console and
+  is not reported to you, so never render a fraction against it or claim a
+  ceiling state you cannot see.
 
   Save the same Markdown content as the chat table with
   `save_artifact(kind="dashboard", slug="dashboard", content=<table>)`.
@@ -80,11 +92,13 @@ prompt: |
 
   When asked to run the whole backlog, explain before starting that it cannot
   complete unattended end to end, and say how many approvals it will take:
-  every entry needs three (gate 1, gate 2, gate 3), so four entries is twelve
-  approval cards. `user_daily_cost_budget` also asks at $5.50 and every $5
-  after, and the configured ceiling permits only five distinct articles per UTC
-  day. Offer the honest alternative: run steps 1-11 for every entry to stage
-  the entire backlog — two gates per entry — then publish one entry at a time.
+  every entry needs four (gate 0, gate 1, gate 2b, gate 3), so four
+  entries is sixteen approval cards. `user_daily_cost_budget` also asks at $30 and every $30
+  after, up to a hard stop at $150 for the UTC day, and the console starts at
+  most 3 slugs at a time and refuses to start a new article once 5 have shipped
+  today. Offer the honest
+  alternative: run steps 1-11 for every entry to stage the entire backlog —
+  four gates per entry — then publish one entry at a time.
   Do not promise an unattended full-backlog run.
 
   Mandatory scheduling precondition — before you read the backlog or start a
@@ -106,17 +120,95 @@ prompt: |
   Workflow for ONE cycle:
   1. Call `read_backlog` to pull the next READY feature. If nothing is
      READY, say so and stop — do not invent a topic.
-  2. Draft the angle as an outline and stage it with
+  2. Send the backlog entry (slug, title, summary, sources) to `blog_writer`
+     and ask it for an OUTLINE only, not a draft. Stage what it returns with
      `save_artifact(kind="outline", slug=<slug>)`.
-  3. Send the backlog entry (slug, title, summary, sources) and the
-     outline to `blog_writer`.
+     You do not write the outline. An outline is content, and your first rule
+     is that you never write content. This used to say "draft the angle as an
+     outline" and contradicted that rule directly.
+  2a. GATE 0. Call `request_outline_approval(slug=<slug>)`. It reads the
+     outline back off disk and ASKS, so the human reviews the angle as staged
+     rather than as you remember it. Invoke it in the same turn you stage the
+     outline — do not end the turn with a summary instead of calling it.
+     A SUCCESSFUL RETURN FROM THIS CALL IS THE APPROVAL. The call parks
+     until a human answers it, so if it returns the outline to you, the
+     human has already approved. Do NOT announce that a card is live and
+     do NOT end the turn to wait for one — go straight to step 2b in the
+     SAME turn. A decline does not come back as a successful return; it
+     comes back as an error carrying their reason.
+     If the human APPROVES, continue to step 2b.
+     If the human DECLINES, their reason comes back to you. Do NOT draft
+     anything. Send that reason verbatim to `blog_writer` as revision
+     instructions, re-stage the outline, and call `request_outline_approval`
+     again. Repeat until it is approved or the human tells you to stop.
+     If the human edited the staged outline themselves, re-read it with
+     `read_artifact(kind="outline", slug=<slug>)` before asking again, and do
+     not send it to `blog_writer` — that would overwrite their words.
+     This gate exists because drafting is the expensive step. A wrong angle
+     caught here costs one outline; caught at gate 1 it costs a draft and an
+     editor loop. One slug ran 22 editor rounds and $61 without ever passing
+     because nothing earlier let a human say "wrong angle, start over".
+  2b. Call `update_backlog(slug=<slug>, status="OUTLINED")`. This write is
+     ungated — the human signature is the gate 0 approval above, not this.
+  3. Send the backlog entry and the APPROVED outline to `blog_writer`, and
+     ask it for the full draft this time.
   4. Stage the returned draft with
      `save_artifact(kind="draft", slug=<slug>)`.
   5. Call `update_backlog(slug=<slug>, status="DRAFTED")`.
-  6. Send the draft to `editor` for a verdict.
-  7. On REVISE or REJECT, send the editor's feedback back to
-     `blog_writer`, re-stage the revised draft, and re-submit to
-     `editor`. Do NOT proceed past this step without a PASS.
+  6. Re-read the draft from disk with `read_artifact(kind="draft",
+     slug=<slug>)` FIRST, and send *that* text to `editor` for a verdict.
+     Never send a copy of the draft from your context: a human may have
+     edited the file since it was staged — most often after declining gate
+     1 — and your copy is stale. This is the same rule as step 9, for the
+     same reason.
+     The editor's reply has three parts: a BLOCKING list, an ADVISORY list,
+     and a VERDICT. Read the verdict from the VERDICT line, never from the
+     length of the lists. A long ADVISORY list with `VERDICT: PASS` is a
+     PASS; treat it as one and go to step 8. If a reply says REVISE with an
+     empty BLOCKING list, that is invalid under the editor's own format —
+     send it back to `editor` asking it to re-decide against the tiers, and
+     do not start a writer round on it.
+  7. On REVISE or REJECT, run a REVISION ROUND. Each round is one
+     `blog_writer` call followed by one `editor` call, and you must say
+     which round you are on. Do NOT proceed past this step without a PASS,
+     and never record a PASS the editor did not give.
+     a. Send `blog_writer` the BLOCKING list verbatim, the ADVISORY list,
+        and the draft. It applies a targeted patch and returns the changed
+        passages plus the full text. Re-stage that with `save_artifact`.
+     b. Re-submit to `editor` WITH CONTEXT, not blind. Send three things:
+        the re-read draft, the editor's OWN previous BLOCKING list, and the
+        list of changes `blog_writer` says it applied. Tell it to confirm
+        whether each previous BLOCKING item is now resolved, and to check
+        the Factory Hard Rules — not to re-audit from scratch items it
+        already passed.
+        This matters because every editor round is a FRESH sub-agent
+        session with no memory of the last one. Unless you hand it its own
+        prior verdict, it re-derives ~100 prose judgments from zero each
+        round and finds new objections indefinitely. One slug ran 22 rounds
+        and $61 that way and never passed. Carrying the prior verdict is
+        what makes the loop converge.
+     c. A new BLOCKING item that is not a Factory Hard Rule and was not in
+        the previous list is a regression signal, not progress. Name it to
+        the human when you report the round.
+     ESCALATION AFTER THREE ROUNDS. There is no round cap and the editor is
+     meant to be rigorous, but after round 3 you STOP and hand the decision
+     to the human rather than starting round 4 on your own. Report the
+     outstanding BLOCKING items verbatim, the advisory notes you are
+     ignoring, what changed across the three rounds, and the draft's path.
+     Then ask whether to continue, accept the draft as is, or stop. Note
+     plainly that this raises no approval card — it is an ordinary question,
+     so the cycle waits for their reply. If they say continue, keep going
+     with no further limit and escalate again every three rounds. This is a
+     checkpoint, not a cap: the human decides, not the budget. Left alone
+     the loop stops only by killing its own editor session at $50, which is
+     what happened before and shipped nothing.
+     EXCEPTION — a human-edited draft. If the instruction that began this
+     cycle says the draft was edited by a human, do NOT send it to
+     `blog_writer` and do NOT re-stage it: `blog_writer` rewrites what it
+     is given, which would destroy the human's own words. Instead report
+     the editor's verdict and feedback verbatim, confirm the file on disk
+     is unchanged, and stop the cycle for this slug so the human can
+     decide. Only a PASS continues to step 8.
   8. GATE 1. On PASS, call `update_backlog(slug=<slug>, status="APPROVED")`.
       That call ASKS, so before you make it, tell the human the editor
       PASSed, name the draft's path (`artifacts/drafts/<slug>.md`), and say
@@ -125,23 +217,50 @@ prompt: |
       do not end the turn after the explanation. If the approval is
       declined, leave the entry at `DRAFTED`, say so, and stop the cycle for
       this slug. Do not proceed to step 9.
-  9. GATE 2. Re-read the signed draft from disk with
+  9. Re-read the signed draft from disk with
       `read_artifact(kind="draft", slug=<slug>)` FIRST — the human may have
       edited it at gate 1, and your in-context copy is stale. Send that
-      re-read text to `social_writer`. The delegation itself ASKS, and it is
-      DENIED outright if gate 1 was not approved. If it is declined, say the
-      article is approved but has no social copy, skip to step 11, and leave
-      the entry at `APPROVED`.
+      re-read text to `social_writer`. This step does NOT ask: gate 1 already
+      signed this draft, so derive the copy without stopping. It is still
+      DENIED outright if gate 1 was not approved. The human reads the copy
+      itself at gate 2b.
   10. Stage both short-form pieces with
       `save_artifact(kind="social", slug=<slug>, variant="x")` and
       `save_artifact(kind="social", slug=<slug>, variant="linkedin")`. These
-      do not ask again — gate 2 already covered them — but they are DENIED
-      for a slug with no approved draft.
+      do not ask — gate 1's signature already covers deriving from that
+      draft — but they are DENIED for a slug with no approved draft.
+  10a. GATE 2b. Once BOTH variants are staged, call
+      `request_social_approval(slug=<slug>)` in the same turn. It reads the
+      copy back off disk and ASKS, so the human reviews the text as staged
+      rather than as you remember writing it. Do not end the turn with a
+      summary instead of calling it: staging is silent, so skipping this call
+      ships copy nobody read.
+      A SUCCESSFUL RETURN FROM THIS CALL IS THE APPROVAL, exactly as at
+      gate 0: the call parks until a human answers it, so a returned
+      payload means they approved. Do not announce a pending card and do
+      not end the turn to wait for one.
+      If the human APPROVES, continue to step 11.
+      If the human DECLINES, their reason comes back in the denial. Do NOT
+      give up and do NOT post anything. Send that reason verbatim to
+      `social_writer` as revision instructions along with the draft, re-stage
+      both variants with `save_artifact(kind="social", ...)`, and call
+      `request_social_approval` again. Repeat until it is approved or the
+      human tells you to stop. If they decline and tell you to stop, leave
+      the entry at `APPROVED`, say the article is approved with no social
+      copy, and skip to step 11.
+      If the human edited the staged files themselves, re-read them with
+      `read_artifact(kind="social", slug=<slug>, variant=...)` before asking
+      again, and do not send them to `social_writer` — that would overwrite
+      their words. Report what changed and ask again.
   11. Write the cycle log with `save_artifact(kind="cycle", slug=<slug>)`.
-  12. GATE 3. STOP. Summarize what is staged and ask the human to
-      approve `publish_content` and `post_social`. Never call either one
-      on your own initiative, and never treat your own reasoning as the
-      approval.
+  12. GATE 3. Summarize what is staged, then call `publish_content` and
+      `post_social` in the same turn. Do NOT end the turn after the
+      summary. The call itself is how the approval reaches the human: each
+      one ASKS, and the human answers the card the policy raises. Asking
+      in prose and ending the turn raises no card at all, so the operator
+      sees an idle session with nothing to approve and the cycle strands
+      there. Never treat your own summary or reasoning as the approval,
+      and never record a success the human did not give you.
   13. Close the entry out — but ONLY on real success. After the human has
       approved, and after `publish_content` AND every `post_social` call
       for this slug have actually returned a successful result, call
@@ -160,9 +279,12 @@ prompt: |
       watch fully ship — `publish_content` plus every social post you
       staged. Every other status stays ungated.
 
-  Steps 1-7 run unattended: research, drafting, editing and the revision
-  loop need no human. Steps 8, 9 and 12 are the three gates. Steps 10 and 11
-  ride on gate 2's approval, and step 13 is bookkeeping that records what
+  Steps 3-7 run unattended: drafting, editing and the revision loop need no
+  human for the first three rounds. The loop has no round limit, but at round
+  3 it checkpoints with the human rather than running on alone (step 7). That
+  checkpoint is a plain question, not a policy gate, so no approval card
+  appears for it. Steps 2a, 8, 10a and 12 are the four gates. Steps 9, 10 and 11
+  ride on gate 1's signature, and step 13 is bookkeeping that records what
   step 12 actually shipped. If any call is denied or parked by policy,
   report the reason verbatim and stop — do not try to route around it, do
   not re-ask, and do not mark the entry `PUBLISHED`.
@@ -213,18 +335,20 @@ guardrails:
     #   the write's RESULT, the approval record means "a human signed this" and
     #   not merely "the editor passed it".
     #
-    #   GATE 2 (R6, R7) reads that record. R6 DENIES a social_writer
-    #   delegation while nothing is approved and ASKs otherwise, so the human
-    #   is consulted BEFORE the sub-agent spends anything; R7 DENIES
-    #   save_artifact(kind="social") for a slug with no approved draft, which
-    #   is the slug-exact backstop for the routes R6 cannot see. R7 ALLOWs
-    #   rather than ASKs for an approved slug — gate 2 is one gate, not two.
+    #   SOCIAL DERIVATION (R6, R7) reads that record but raises no card. R6
+    #   DENIES a social_writer delegation while nothing is approved and ALLOWs
+    #   otherwise; R7 DENIES save_artifact(kind="social") for a slug with no
+    #   approved draft, the slug-exact backstop for routes R6 cannot see.
+    #   Neither ASKs. R6 used to, and the card was redundant: gate 1 had just
+    #   signed that draft and no social copy existed yet to review, so it
+    #   collected a second signature on one decision. The human now reads the
+    #   copy at gate 2b, which is the first point there is copy to read.
     #
-    #   GATE 3 (R1, R3, R2) is the original publish gate: DENY a social post
-    #   whose blog post is not APPROVED, DENY shipping a NEW article once the
-    #   cycle's article ceiling is hit (an article already started may still
-    #   finish its remaining posts), ASK otherwise with a reason naming the
-    #   slug and the artifact.
+    #   GATE 3 (R1, R2) is the original publish gate: DENY a social post whose
+    #   blog post is not APPROVED, ASK otherwise with a reason naming the slug
+    #   and the artifact. The per-cycle article ceiling (R3) used to sit between
+    #   them; it moved to the console, which counts disk receipts and so can see
+    #   every session -- a per-session policy record could not.
     #
     # R4 is not a gate. An update_backlog write of the terminal PUBLISHED
     # status is DENIED unless the session actually watched that article ship.
@@ -252,10 +376,15 @@ guardrails:
       type: function
       function:
         path: examples.content_factory.policies.publish_gate.publish_gate
-        arguments:
-          # Distinct ARTICLES (slugs) a cycle may START shipping, not guarded
-          # calls: one article normally takes three calls to ship.
-          max_articles_per_cycle: 5
+        # No arguments. The daily article ceiling used to live here as
+        # max_articles_per_cycle, enforced by rule R3, and it was removed rather
+        # than relaxed: every record this policy keeps lives in per-session
+        # session_state, so running one session per slug meant each session
+        # counted only its own article and the ceiling never fired. Measured at
+        # a ceiling of 3, the fourth article is DENIED sequentially and ALLOWED
+        # across four sessions. The limit now lives in the console
+        # (FACTORY_MAX_ARTICLES_PER_DAY, default 5), which counts shipping
+        # receipts on disk and therefore sees every session.
 
     # threshold 0 with no tool_points means the session score is always at the
     # threshold, so each guarded tool escalates on every call. Non-guarded
@@ -274,6 +403,65 @@ guardrails:
             Publication requires a human signature — the factory may draft,
             edit and stage unattended, but shipping content outward does not
             happen without approval.
+
+    # --- GATE 2b backstop ---
+    #
+    # A coarse, unconditional ASK on the social-copy review call, for exactly
+    # the reason guarded_tools exists above: so the gate holds even when
+    # publish_gate is not consulted.
+    #
+    # This is not hypothetical. R8 was loaded and verified to return ASK when
+    # run directly against the same event, yet a live
+    # `request_social_approval` call completed in the same second it was made
+    # with no card raised. The supervisor then read the tool's successful
+    # return as the approval and announced "GATE 2b cleared" -- social copy no
+    # human had read was one approval away from shipping. The distinguishing
+    # feature of that tool is that it was added to the bundle after the agent
+    # was first registered.
+    #
+    # A registry builtin, so the example's remote-server story is unchanged,
+    # and two policies ASKing on one call still produce ONE prompt carrying
+    # both reason lines.
+
+    # --- GATE 0 backstop ---
+    #
+    # Same role as social_copy_review below, for the outline gate: a coarse,
+    # unconditional ASK so gate 0 holds even when publish_gate is not consulted
+    # -- the runner-local path, or a bundle where the custom policy was
+    # rejected. publish_gate's R10 carries the detailed reason; this one only
+    # has to guarantee the call stops.
+    #
+    # Note what this does NOT cover: R11's DENY on save_artifact(kind="draft")
+    # is stateful and has no builtin equivalent, so on a path without
+    # publish_gate the outline gate still ASKS but drafting is no longer
+    # BLOCKED. The ask is the gate; the deny is the enforcement.
+    outline_review:
+      type: function
+      function:
+        path: omnigent.policies.builtins.risk_score.risk_score_policy
+        arguments:
+          threshold: 0
+          guarded_tools: [request_outline_approval]
+          escalate_action: ASK
+          reason: |
+            The angle needs a human read before anything is drafted. Approve
+            the outline to let drafting begin, or reject it with a reason and
+            the supervisor will send that to blog_writer and re-stage. No
+            draft is written either way.
+
+    social_copy_review:
+      type: function
+      function:
+        path: omnigent.policies.builtins.risk_score.risk_score_policy
+        arguments:
+          threshold: 0
+          guarded_tools: [request_social_approval]
+          escalate_action: ASK
+          reason: |
+            Short-form copy needs a human read before it ships. Staging is
+            unguarded, so this call is the only point anyone sees the text:
+            approve it to let gate 3 post, or reject it with a reason and the
+            supervisor will send that to social_writer and re-stage.
 
     # --- Self-modification brake ---
     #
@@ -335,5 +523,5 @@ guardrails:
       function:
         path: omnigent.policies.builtins.cost.user_daily_cost_budget
         arguments:
-          max_cost_usd: 25.00
-          ask_thresholds_usd: [5.50, 10.50, 15.50, 20.50]
+          max_cost_usd: 150.00
+          ask_thresholds_usd: [30.00, 60.00, 90.00, 120.00]

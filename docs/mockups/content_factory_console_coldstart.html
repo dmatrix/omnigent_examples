@@ -1,0 +1,334 @@
+<!DOCTYPE html>
+<!--
+  Cold-start state of the content_factory Streamlit operator console: what you
+  see when `factory up` has started the UI but the Omnigent backend is not
+  running yet (or has been stopped).
+
+  The point of this screen: the console is the STARTING POINT. The dashboard
+  still renders, because it reads backlog.md and artifacts/ straight off disk
+  and needs no server at all. Only the gate queue and run progress need the
+  backend, so they degrade to a single actionable card instead of errors.
+
+  Static mockup. No app code.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Content Factory — cold start (mockup)</title>
+<style>
+  :root {
+    --text: #31333F;
+    --faint: rgba(49, 51, 63, 0.6);
+    --line: rgba(49, 51, 63, 0.2);
+    --hairline: rgba(49, 51, 63, 0.1);
+    --bg2: #F0F2F6;
+    --primary: #FF4B4B;
+    --green: #21C354;
+    --amber: #FFBD45;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: #fff;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; min-height: 100vh; }
+
+  /* ── sidebar ─────────────────────────────────────────────── */
+  .sidebar {
+    width: 336px; flex: 0 0 336px;
+    background: var(--bg2);
+    padding: 2.5rem 1.5rem 1.5rem;
+  }
+  .sidebar h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 0.25rem; }
+  .sidebar .sub { font-size: 0.875rem; color: var(--faint); margin-bottom: 1.75rem; }
+  .side-h {
+    font-size: 0.75rem; font-weight: 700; letter-spacing: 0.05em;
+    text-transform: uppercase; color: var(--faint);
+    margin: 1.75rem 0 0.6rem;
+  }
+  .light { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; font-size: 0.875rem; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 9px; }
+  .dot.ok { background: var(--green); }
+  .dot.warn { background: var(--amber); }
+  .light .k { font-weight: 600; }
+  .light .v { color: var(--faint); font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.78rem; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 0.4rem; width: 100%;
+    font-family: inherit; font-size: 0.9rem; font-weight: 600;
+    padding: 0.45rem 0.9rem; border-radius: 0.5rem;
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+    cursor: pointer; margin-top: 0.5rem;
+  }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.ghost { background: transparent; }
+  .cap { font-size: 0.8rem; color: var(--faint); line-height: 1.5; }
+  /* Label above value, value on one line. A long path like
+     ~/git-repos/omnigent_examples otherwise breaks at the hyphen and reads as
+     two unrelated fragments; ellipsis is the honest overflow, not a mid-token wrap. */
+  .kv { margin-bottom: 0.55rem; }
+  .kv .kk { display: block; font-size: 0.72rem; color: var(--faint); line-height: 1.3; }
+  .kv code, .kv .vv {
+    display: block;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.76rem; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* ── main ────────────────────────────────────────────────── */
+  .main { flex: 1; padding: 2.5rem 3rem 3rem; max-width: 1240px; }
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 2rem; }
+  .topbar h2 { font-size: 2.25rem; font-weight: 700; margin: 0 0 0.3rem; letter-spacing: -0.01em; }
+  .runbtn {
+    font-family: inherit; font-size: 1rem; font-weight: 600;
+    padding: 0.55rem 1.4rem; border-radius: 0.5rem;
+    background: var(--primary); color: #fff; border: 1px solid var(--primary);
+    cursor: pointer; white-space: nowrap;
+  }
+  .runbtn[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    font-size: 0.8rem; font-weight: 600;
+    padding: 0.2rem 0.6rem; border-radius: 1rem;
+    background: rgba(255, 189, 69, 0.18); color: #926C05;
+  }
+
+  /* metrics */
+  .metrics { display: flex; gap: 2.5rem; margin: 1.75rem 0 0.5rem; }
+  .metric .label { font-size: 0.875rem; color: var(--faint); }
+  .metric .value { font-size: 2.1rem; font-weight: 600; line-height: 1.2; }
+  .metric .note { font-size: 0.75rem; color: var(--faint); }
+
+  h3.sec { font-size: 1.3rem; font-weight: 600; margin: 2.25rem 0 0.2rem; }
+  .sec-row { display: flex; align-items: baseline; justify-content: space-between; }
+  .refresh { font-size: 0.78rem; color: var(--faint); font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+
+  /* dataframe */
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-top: 0.75rem;
+          border: 1px solid var(--hairline); border-radius: 0.5rem; overflow: hidden; }
+  thead th {
+    background: var(--bg2); text-align: left; font-weight: 600;
+    padding: 0.5rem 0.75rem; color: var(--faint);
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em;
+    border-bottom: 1px solid var(--hairline);
+  }
+  tbody td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--hairline); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr.sel { background: rgba(255, 75, 75, 0.05); }
+  td.slug { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.82rem; }
+  .pill { font-size: 0.72rem; font-weight: 700; padding: 0.12rem 0.5rem; border-radius: 0.25rem; letter-spacing: 0.02em; }
+  .pill.pub { background: rgba(33, 195, 84, 0.16); color: #0B6B2B; }
+  .pill.draft { background: rgba(255, 189, 69, 0.2); color: #926C05; }
+  .pill.ready { background: var(--bg2); color: var(--faint); }
+  .tick { color: var(--green); font-weight: 700; }
+  .dash { color: rgba(49, 51, 63, 0.25); }
+
+  /* gate card */
+  .gate {
+    border: 1px solid var(--line); border-left: 4px solid var(--amber);
+    border-radius: 0.5rem; padding: 1.1rem 1.25rem; margin-top: 0.9rem;
+    background: #fff;
+  }
+  .gate .hdr { display: flex; align-items: center; gap: 0.6rem; font-size: 1.02rem; font-weight: 700; }
+  .gate .gtag {
+    font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em;
+    background: rgba(255, 189, 69, 0.22); color: #926C05;
+    padding: 0.15rem 0.45rem; border-radius: 0.25rem;
+  }
+  .gate code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.86rem; }
+  .reason {
+    font-size: 0.86rem; color: var(--faint); margin: 0.55rem 0 0.9rem; line-height: 1.5;
+  }
+  .reason b { color: var(--text); font-weight: 600; }
+  .previewlab { font-size: 0.8rem; color: var(--faint); margin-bottom: 0.3rem; }
+  .preview {
+    border: 1px solid var(--line); border-radius: 0.5rem; background: #FAFBFC;
+    padding: 0.8rem 0.9rem; max-height: 232px; overflow: hidden; position: relative;
+    font-size: 0.84rem; line-height: 1.62;
+  }
+  .preview .md-h1 { font-size: 1.02rem; font-weight: 700; margin: 0 0 0.35rem; }
+  .preview .md-em { font-style: italic; color: var(--faint); margin: 0 0 0.6rem; }
+  .preview .md-h2 { font-size: 0.92rem; font-weight: 700; margin: 0.7rem 0 0.3rem; }
+  .preview p { margin: 0 0 0.5rem; }
+  .fade {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 56px;
+    background: linear-gradient(rgba(250,251,252,0), #FAFBFC 72%);
+  }
+  .gate .foot { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; }
+  .gate .btn { width: auto; margin: 0; }
+  .gate .btn.appr { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .age { font-size: 0.8rem; color: var(--faint); margin-left: auto; }
+
+  /* progress */
+  .prog { border: 1px solid var(--hairline); border-radius: 0.5rem; margin-top: 0.75rem; overflow: hidden; }
+  .prow {
+    display: flex; align-items: center; gap: 0.7rem;
+    padding: 0.44rem 0.9rem; font-size: 0.86rem;
+    border-bottom: 1px solid var(--hairline);
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  .prow:last-child { border-bottom: none; }
+  .prow.wait { background: rgba(255, 189, 69, 0.08); }
+  .prow .mk { width: 1rem; text-align: center; }
+  .prow .mk.ok { color: var(--green); }
+  .prow .mk.pause { color: #926C05; }
+  .prow .tool { font-weight: 600; }
+  .prow .det { color: var(--faint); font-family: "Source Sans Pro", sans-serif; }
+  .banner {
+    margin-top: 1.5rem; font-size: 0.8rem; color: var(--faint);
+    border-top: 1px solid var(--hairline); padding-top: 0.9rem;
+  }
+</style>
+<style>
+  /* cold-start-only additions */
+  .dot.down { background: #FF4B4B; }
+  .dot.idle { background: rgba(49,51,63,0.25); }
+  .boot {
+    border: 1px solid var(--line); border-left: 4px solid var(--primary);
+    border-radius: 0.5rem; padding: 1.4rem 1.5rem; margin-top: 0.9rem;
+    background: #fff;
+  }
+  .boot h4 { margin: 0 0 0.3rem; font-size: 1.12rem; font-weight: 700; }
+  .boot .lede { font-size: 0.9rem; color: var(--faint); margin: 0 0 1rem; line-height: 1.55; }
+  .steps { list-style: none; margin: 0 0 1.1rem; padding: 0; }
+  .steps li {
+    display: flex; gap: 0.6rem; align-items: baseline;
+    font-size: 0.86rem; padding: 0.22rem 0;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  .steps .n {
+    flex: 0 0 1.25rem; height: 1.25rem; border-radius: 50%;
+    background: var(--bg2); color: var(--faint);
+    font-size: 0.7rem; font-weight: 700; display: inline-flex;
+    align-items: center; justify-content: center;
+    font-family: "Source Sans Pro", sans-serif;
+  }
+  .steps .what { font-weight: 600; }
+  .steps .why { color: var(--faint); font-family: "Source Sans Pro", sans-serif; }
+  .bigbtn {
+    font-family: inherit; font-size: 1rem; font-weight: 600;
+    padding: 0.55rem 1.5rem; border-radius: 0.5rem;
+    background: var(--primary); color: #fff; border: 1px solid var(--primary);
+    cursor: pointer;
+  }
+  .term {
+    margin-top: 1rem; background: #1E1E24; color: #E6E6EA;
+    border-radius: 0.5rem; padding: 0.8rem 0.95rem;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.8rem; line-height: 1.7;
+  }
+  .term .c { color: #7FD7A4; }
+  .term .d { color: rgba(230,230,234,0.5); }
+  .muted-panel {
+    border: 1px dashed var(--line); border-radius: 0.5rem;
+    padding: 1.1rem 1.25rem; margin-top: 0.75rem;
+    font-size: 0.86rem; color: var(--faint); background: #FCFCFD;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <aside class="sidebar">
+    <h1>Content Factory</h1>
+    <div class="sub">operator console</div>
+
+    <div class="side-h">Preflight</div>
+    <div class="light"><span class="dot down"></span><span class="k">server</span><span class="v">not running</span></div>
+    <div class="light"><span class="dot idle"></span><span class="k">agent</span><span class="v">&mdash;</span></div>
+    <div class="light"><span class="dot idle"></span><span class="k">host</span><span class="v">&mdash;</span></div>
+    <div class="light"><span class="dot idle"></span><span class="k">session</span><span class="v">&mdash;</span></div>
+
+    <div class="side-h">Console</div>
+    <div class="kv"><span class="kk">ui</span><code>127.0.0.1:8501</code></div>
+    <div class="kv"><span class="kk">launched by</span><code>factory up</code></div>
+
+    <div class="side-h">Content root</div>
+    <div class="cap"><code>examples/content_factory</code><br>7 backlog entries &middot; 2 published</div>
+    <div class="cap" style="margin-top:0.6rem">Read from disk &mdash; available with the backend down.</div>
+
+    <div class="side-h">Logs</div>
+    <div class="cap"><code>.omnigent_console/logs/</code><br>server &middot; host &middot; console</div>
+  </aside>
+
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <h2>Content Factory</h2>
+        <span class="chip" style="background:rgba(255,75,75,0.12);color:#B3261E">&#9679; backend not running</span>
+      </div>
+      <button class="runbtn" disabled>Run Cycle</button>
+    </div>
+
+    <div class="boot">
+      <h4>Start the factory backend</h4>
+      <p class="lede">
+        The console is running, but no Omnigent server is up yet. Starting it takes about
+        eight seconds and happens once per working session &mdash; the console reconnects
+        to it on every reload after that.
+      </p>
+      <ul class="steps">
+        <li><span class="n">1</span><span class="what">omnigent server --agent examples/content_factory/</span>
+            <span class="why">pre-registers the custom publish_gate policy</span></li>
+        <li><span class="n">2</span><span class="what">omnigent host --server 127.0.0.1:7700</span>
+            <span class="why">runner that executes the tools, cwd = repo root</span></li>
+        <li><span class="n">3</span><span class="what">session &larr; label console=content_factory</span>
+            <span class="why">reattaches, so gate memory survives</span></li>
+      </ul>
+      <button class="bigbtn">Start backend</button>
+      <div class="term">
+        <span class="d">$</span> ./examples/content_factory/console/factory up<br>
+        <span class="d">&nbsp;&nbsp;equivalent from any directory &mdash; or just restart the console</span>
+      </div>
+    </div>
+
+    <div class="sec-row">
+      <h3 class="sec">Dashboard</h3>
+      <span class="refresh">&#10227; 5s &middot; from disk &mdash; no server needed</span>
+    </div>
+    <table>
+      <thead>
+        <tr><th style="width:30%">slug</th><th style="width:14%">status</th>
+            <th>outline</th><th>draft</th><th>social</th><th>published</th><th>posted</th></tr>
+      </thead>
+      <tbody>
+        <tr><td class="slug">build-content-factories</td><td><span class="pill pub">PUBLISHED</span></td>
+            <td class="tick">&#10003;</td><td class="tick">&#10003;</td><td class="tick">x &middot; in</td><td class="tick">3 files</td><td class="tick">x &middot; in</td></tr>
+        <tr><td class="slug">mlflow-auto-issue-detection</td><td><span class="pill pub">PUBLISHED</span></td>
+            <td class="tick">&#10003;</td><td class="tick">&#10003;</td><td class="tick">x &middot; in</td><td class="tick">3 files</td><td class="tick">x &middot; in</td></tr>
+        <tr><td class="slug">contextual-policies</td><td><span class="pill draft">DRAFTED</span></td>
+            <td class="tick">&#10003;</td><td class="tick">&#10003;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td></tr>
+        <tr><td class="slug">cross-harness-delegation</td><td><span class="pill draft">DRAFTED</span></td>
+            <td class="tick">&#10003;</td><td class="tick">&#10003;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td></tr>
+        <tr><td class="slug">stateful-risk-scoring</td><td><span class="pill ready">READY</span></td>
+            <td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td></tr>
+        <tr><td class="slug">guarded-tools-escalation</td><td><span class="pill ready">READY</span></td>
+            <td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td></tr>
+        <tr><td class="slug">recurring-schedules</td><td><span class="pill ready">READY</span></td>
+            <td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td><td class="dash">&mdash;</td></tr>
+      </tbody>
+    </table>
+
+    <div class="sec-row"><h3 class="sec">Gates awaiting you</h3><span class="refresh">needs backend</span></div>
+    <div class="muted-panel">
+      Pending approvals live in the server's memory, so this panel is empty until the backend
+      is up. Nothing is lost &mdash; approved slugs and the daily ceiling are persisted in
+      <code>.omnigent_console/console.db</code> and reload with the session.
+    </div>
+
+    <div class="sec-row"><h3 class="sec">Run progress</h3><span class="refresh">needs backend</span></div>
+    <div class="muted-panel">No active session.</div>
+
+    <div class="banner">
+      Mockup &middot; cold-start state. The dashboard reads <code>backlog.md</code> and
+      <code>artifacts/</code> from disk and works with the backend down; only gates and
+      progress require the Omnigent server.
+    </div>
+  </main>
+</div>
+</body>
+</html>

@@ -55,12 +55,17 @@ class sandbox:
 
     def __enter__(self) -> Path:
         self.previous = os.getcwd()
+        # A developer with CONTENT_FACTORY_ROOT exported would otherwise have
+        # these cases read and write the live factory tree.
+        self.previous_root = os.environ.pop("CONTENT_FACTORY_ROOT", None)
         self.directory = tempfile.mkdtemp(prefix="content-factory-test-")
         os.chdir(self.directory)
         return Path(self.directory)
 
     def __exit__(self, *_exc) -> None:
         os.chdir(self.previous)
+        if self.previous_root is not None:
+            os.environ["CONTENT_FACTORY_ROOT"] = self.previous_root
 
 
 def _read(path: str) -> str:

@@ -6,13 +6,15 @@ THREE HUMAN GATES, in workflow order:
    The editor has returned PASS; this is where a human reads the staged draft,
    applies any edits of their own to it, and signs off. Approving that write is
    the signature.
-2. **Gate 2 — social derivation (R6, R7).** Short-form copy is derived from
-   the draft *as the human left it*, so it may not be generated before gate 1.
-   R6 gates the ``social_writer`` delegation: DENY when no draft in this
-   session is human-approved, ASK otherwise. R7 is the slug-exact backstop on
+2. **Social derivation — ordering only (R6, R7).** Short-form copy is derived
+   from the draft *as the human left it*, so it may not be generated before
+   gate 1. R6 guards the ``social_writer`` delegation: DENY when no draft in
+   this session is human-approved, ALLOW otherwise. It does NOT ask -- that
+   card was removed because gate 1 had just signed the same draft and no new
+   artifact existed yet to review. R7 is the slug-exact backstop on
    ``save_artifact(kind="social")``, so skipping the delegation does not route
-   around gate 1.
-3. **Gate 3 — shipping (R1, R3, R2).** ``publish_content`` and ``post_social``
+   around gate 1. The human reads the copy itself at gate 2b.
+3. **Gate 3 — shipping (R1, R2).** ``publish_content`` and ``post_social``
    face the original three rules.
 
 Everything before gate 1 still produces freely: ``read_backlog``,
@@ -28,8 +30,8 @@ The ordering is what makes gates 1 and 2 interlock. Because R5 ASKs on the
 ``APPROVED`` write, that write cannot succeed without a human, and the
 ``_publish_gate_approved_slugs`` record is written on its *result*. So a slug
 in that record is not merely "the editor passed it" — it is "a human signed
-it off". R6, R7 and R1 all read the same record, which is why gate 2 and
-gate 3 inherit gate 1's signature for free.
+it off". R6, R7 and R1 all read the same record, which is why social
+derivation and gate 3 inherit gate 1's signature for free.
 
 All cross-turn state lives in ``session_state``, mutated only through
 ``state_updates``, under two deliberately separate scopes:
@@ -46,6 +48,7 @@ Mixing those two scopes would be a bug: see R4's docstring.
 from __future__ import annotations
 
 import json
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -60,24 +63,35 @@ _ALLOW: PolicyResponse = {"result": "ALLOW"}
 # ``session_state`` keys. Deliberately NOT prefixed ``_policy_`` — the engine
 # reserves that prefix for approval checkpoints it writes itself.
 _APPROVED_SLUGS_KEY = "_publish_gate_approved_slugs"
-# Holds {"cycle": <UTC date>, "slugs": [...]} — the DISTINCT articles shipped
-# in the current cycle. Renamed from ``_publish_gate_cycle_publishes``, which
-# held a call count, so a stale value from that shape is never half-parsed.
-_CYCLE_SLUGS_KEY = "_publish_gate_cycle_slugs"
 # Holds {<slug>: {"staged": [...], "published": bool, "posted": [...]}} — what
 # this SESSION has watched actually ship, per article. Deliberately NOT
 # cycle-scoped: R4 asks "did this ship?", and the answer does not change at
-# midnight the way the ceiling's does.
+# midnight the way a daily ceiling would.
 _SHIP_PROGRESS_KEY = "_publish_gate_ship_progress"
+
+#: Slugs whose *social copy* a human approved, which is a different fact from
+#: ``_APPROVED_SLUGS_KEY`` (the blog draft). Gate 1 signs off the article; gate
+#: 2b signs off the short-form copy derived from it. Keeping them apart is what
+#: lets a human approve the article and still reject the tweet.
+_SOCIAL_APPROVED_KEY = "_publish_gate_social_approved_slugs"
+
+#: Slugs whose *outline* a human approved (gate 0 / R10), which is a third,
+#: separate fact. Gate 0 signs off the angle before drafting is paid for, gate 1
+#: signs off the finished article, gate 2b signs off the short-form copy. Keeping
+#: all three apart is what lets a human approve an angle and still reject the
+#: draft written from it.
+_OUTLINE_APPROVED_KEY = "_publish_gate_outline_approved_slugs"
 
 _PUBLISH_CONTENT = "publish_content"
 _POST_SOCIAL = "post_social"
 _UPDATE_BACKLOG = "update_backlog"
 _SAVE_ARTIFACT = "save_artifact"
+_REQUEST_OUTLINE_APPROVAL = "request_outline_approval"
 # Delegation to a sub-agent is a tool call like any other: the harness-native
 # Task/subagent tool is not used, so ``social_writer`` is reached through
 # ``sys_session_send(agent="social_writer", ...)``. That makes gate 2 gateable
 # BEFORE the sub-agent runs, rather than after its tokens are spent.
+_SOCIAL_REVIEW = "request_social_approval"
 _SESSION_SEND = "sys_session_send"
 _SOCIAL_WRITER = "social_writer"
 _GUARDED_TOOLS = frozenset({_PUBLISH_CONTENT, _POST_SOCIAL})
@@ -97,14 +111,39 @@ def _tool_name(event: PolicyEvent) -> str:
     """
     target = event.get("target")
     if isinstance(target, str) and target:
-        return target
+        return _bare_tool(target)
     data = event.get("data")
     if isinstance(data, dict):
         for key in ("name", "tool"):
             value = data.get(key)
             if isinstance(value, str) and value:
-                return value
+                return _bare_tool(value)
     return ""
+
+
+#: Namespace prefixes a harness may wrap a tool name in before it reaches a
+#: policy. The agent's own tools surface over MCP as
+#: ``mcp__<server>__<tool>`` on some harnesses and bare on others.
+_TOOL_PREFIX = re.compile(r"^(?:mcp__[^_]+(?:_[^_]+)*?__|functions\.|tool:)")
+
+
+def _bare_tool(name: str) -> str:
+    """Strip any harness namespace from a tool name.
+
+    **Not cosmetic.** Every rule in this policy compares the tool name against
+    a bare constant, so a namespaced name silently matches nothing and the
+    whole policy degrades to ALLOW. That happened: the social-copy gate (R8)
+    saw ``mcp__omnigent__request_social_approval``, fell through to ALLOW, and
+    the tool ran unguarded. The supervisor then read the tool's successful
+    return as the approval and announced "GATE 2b cleared" with no card ever
+    raised and no human having read the copy.
+
+    Failing open on a name mismatch is the worst possible default for a policy
+    whose job is to stop things, so the normalisation happens once, here, where
+    every rule gets it.
+    """
+    bare = _TOOL_PREFIX.sub("", name.strip())
+    return bare or name.strip()
 
 
 def _tool_args(data: object) -> dict[str, Any]:  # type: ignore[explicit-any]
@@ -159,6 +198,26 @@ def _read_state(state: dict[str, object], key: str) -> object:
         return json.loads(raw) if isinstance(raw, str) else raw
     except (ValueError, TypeError):
         return None
+
+
+def _social_approved_slugs(state: dict[str, object]) -> list[str]:
+    """Slugs whose staged social copy a human approved (gate 2b / R8).
+
+    Decoded exactly like :func:`_approved_slugs`, through ``_read_state``, so
+    both records survive the same JSON-encoded round trip.
+    """
+    value = _read_state(state, _SOCIAL_APPROVED_KEY)
+    return [str(item) for item in value] if isinstance(value, list) else []
+
+
+def _outline_approved_slugs(state: dict[str, object]) -> list[str]:
+    """Slugs whose staged outline a human approved (gate 0 / R10).
+
+    Decoded exactly like :func:`_approved_slugs`, through ``_read_state``, so
+    all three approval records survive the same JSON-encoded round trip.
+    """
+    value = _read_state(state, _OUTLINE_APPROVED_KEY)
+    return [str(item) for item in value] if isinstance(value, list) else []
 
 
 def _approved_slugs(state: dict[str, object]) -> list[str]:
@@ -228,26 +287,6 @@ def _ship_completion(progress: dict[str, dict[str, object]], slug: str) -> tuple
     return True, ""
 
 
-def _cycle_id() -> str:
-    """The current cycle: cycles are daily, so the UTC day is the identity."""
-    return datetime.now(UTC).strftime("%Y-%m-%d")
-
-
-def _cycle_shipped_slugs(state: dict[str, object]) -> list[str]:
-    """Distinct article slugs shipped in the current cycle; empty if stale.
-
-    A stored cycle that is not today's is ignored rather than migrated, which
-    is what makes the ceiling reset on its own at the UTC day boundary.
-    """
-    value = _read_state(state, _CYCLE_SLUGS_KEY)
-    if not isinstance(value, dict) or str(value.get("cycle", "")) != _cycle_id():
-        return []
-    slugs = value.get("slugs")
-    if not isinstance(slugs, list):
-        return []
-    return [str(item) for item in slugs]
-
-
 def _artifact_kind(tool: str, channel: str) -> str:
     """Name the artifact a guarded call is about to ship."""
     if tool == _POST_SOCIAL:
@@ -307,7 +346,7 @@ def _decide_published_claim(
     # the status IS PUBLISHED. READY, DRAFTED and EDITED never reach here at
     # all; APPROVED goes to gate 1 (R5) instead.
     #
-    # Stateful, so it defers on the runner-local path exactly as R1 and R3 do
+    # Stateful, so it defers on the runner-local path exactly as R1 does
     # — a rule that DENIED on permanently-absent state would fail every
     # PUBLISHED write there. Note the honest cost, which R1 does not pay:
     # there is no coarse backstop on update_backlog, so a deferred R4 means
@@ -394,63 +433,42 @@ def _send_target_agent(
     return str(value).strip() if isinstance(value, str) else ""
 
 
-def _mentioned_approved_slugs(
-    args: dict[str, Any], approved: list[str]
-) -> list[str]:  # type: ignore[explicit-any]
-    """Which human-approved slugs this delegation payload mentions.
-
-    ``sys_session_send`` has no ``slug`` parameter — the backlog entry is
-    prose inside ``args``/``title`` — so there is nothing to match exactly
-    against. This searches the serialized payload for slugs already known to
-    be approved, which is enough to NAME the subject in the ASK reason and is
-    never used to grant anything: R6 asks either way, and the slug-exact
-    decision belongs to R7.
-    """
-    try:
-        text = json.dumps(args, default=str).lower()
-    except (TypeError, ValueError):
-        text = str(args).lower()
-    return [slug for slug in approved if slug and slug.lower() in text]
-
-
-def _derivation_subject(named: list[str]) -> str:
-    """Name what a social derivation appears to be about, for R6's reason."""
-    if not named:
-        return "an approved draft"
-    if len(named) == 1:
-        return f"'{named[0]}'"
-    return "the approved drafts " + ", ".join(f"'{slug}'" for slug in named)
-
-
 def _decide_social_derivation(
     event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
 ) -> PolicyResponse:  # type: ignore[explicit-any]
-    """R6 — GATE 2. Gate the ``social_writer`` delegation itself.
+    """R6 — order, not approval. Refuse ``social_writer`` before gate 1.
 
     Short-form copy is a derivative of the long-form draft, so it must be
     derived from the version the human signed off — including edits they made
-    to the staged file at gate 1. That ordering is the whole rule.
+    to the staged file at gate 1. That ordering is the whole rule, and it is
+    now the ONLY thing this rule enforces.
 
-    It bites on the delegation rather than on the resulting artifact so the
-    human is asked BEFORE a sub-agent spends anything. Delegations to
-    ``blog_writer`` and ``editor`` are untouched: drafting and reviewing are
-    the unattended part of the cycle.
+    **This rule no longer ASKs.** It used to raise a card before the
+    delegation, which meant the human approved the draft at gate 1 and was
+    immediately asked to approve sending that same draft onward — a second
+    signature on one decision, collected before any new artifact existed. The
+    flow is now: gate 1 signs the draft, copy is derived unattended, gate 2b
+    is where the copy itself is read and approved or edited.
 
-    DENY when nothing is approved, ASK otherwise. The DENY is stateful and so
-    defers on the runner-local path, exactly as R1/R3/R4 do; the ASK is
-    stateless and fires on both paths, so gate 2 never disappears entirely —
-    it only loses its precision.
+    DENY when nothing is approved, ALLOW otherwise. Delegations to
+    ``blog_writer`` and ``editor`` were always untouched: drafting and
+    reviewing are the unattended part of the cycle.
+
+    What this costs: the DENY is stateful, so it defers on the runner-local
+    path exactly as R1/R4 do. The removed ASK was stateless and was what
+    kept *something* in front of ``social_writer`` there. On that path this
+    rule now abstains entirely — gate 2b (which has a builtin backstop) and
+    gate 3 are what stand between a local run and anything shipping outward.
 
     Why the DENY is coarse ("no approved draft at all") rather than slug-exact:
-    see ``_mentioned_approved_slugs``. Being slug-exact here would mean
-    guessing a slug out of prose and refusing on the guess, which turns a
-    parsing miss into a blocked cycle. R7 does the exact check where there is
-    an exact ``slug`` argument to do it on.
+    ``sys_session_send`` carries prose, not a ``slug`` argument, so being
+    slug-exact here would mean guessing a slug out of that prose and refusing
+    on the guess, which turns a parsing miss into a blocked cycle. R7 does the
+    exact check where there is a real ``slug`` argument to do it on.
     """
     if _send_target_agent(args) != _SOCIAL_WRITER:
         return _ALLOW
 
-    named: list[str] = []
     if _state_available(event):
         approved = _approved_slugs(state)
         if not approved:
@@ -464,19 +482,14 @@ def _decide_social_derivation(
                     f"{_APPROVED_STATUS} backlog write (gate 1) and try again."
                 ),
             }
-        named = _mentioned_approved_slugs(args, approved)
-
-    return {
-        "result": "ASK",
-        "reason": (
-            f"The factory is about to send {_derivation_subject(named)} to "
-            f"social_writer to derive an X thread and a LinkedIn post. This is "
-            f"gate 2: the copy is derived from the draft as it stands on disk "
-            f"right now, so approve once you have finished editing it. Nothing "
-            f"is posted outward by this call — the short-form pieces are "
-            f"staged, and shipping asks again. Derive social copy now?"
-        ),
-    }
+    # Approved: derive silently. This used to ASK, and the card was redundant
+    # -- it re-asked a question gate 1 had just answered, before there was
+    # anything new to look at. Gate 1 already lets the human edit the staged
+    # draft and signs the disk contents; gate 2b is where they read the copy
+    # this call produces. Asking in between bought no information and cost an
+    # approval. The DENY above is the part that carried the safety property,
+    # and it stays: copy still cannot be derived from an unsigned draft.
+    return _ALLOW
 
 
 def _decide_social_staging(
@@ -491,17 +504,23 @@ def _decide_social_staging(
     violation of its own prompt.
 
     ALLOW, not ASK, for an approved slug. Gate 2 is one gate, not two: the
-    human already answered R6, and asking again per staged variant would turn
+    human already signed the draft at gate 1, and asking again per staged
+    variant would turn
     one article's social copy into three prompts.
 
-    Every other ``save_artifact`` kind — outline, draft, cycle, dashboard —
-    stays entirely free, which is what keeps the producing tier unattended.
+    ``draft`` is gated too, by :func:`_decide_draft_staging` (R11), which this
+    function delegates to. The remaining kinds — outline, cycle, dashboard —
+    stay entirely free, which is what keeps the producing tier unattended.
     """
-    if str(args.get("kind", "")).strip().lower() != "social":
+    kind = str(args.get("kind", "")).strip().lower()
+    if kind == "draft":
+        return _decide_draft_staging(event, args, state)
+    if kind != "social":
         return _ALLOW
 
-    # Stateful, so it defers locally like the rest. R6's stateless ASK is what
-    # still covers gate 2 on that path.
+    # Stateful, so it defers locally like the rest. R6 no longer asks either,
+    # so on the runner-local path nothing here stands in front of social
+    # derivation -- gate 2b and gate 3 are what still gate that path.
     if not _state_available(event):
         return _ALLOW
 
@@ -519,15 +538,55 @@ def _decide_social_staging(
     }
 
 
+def _decide_draft_staging(
+    event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
+) -> PolicyResponse:  # type: ignore[explicit-any]
+    """R11 — GATE 0's backstop. DENY staging a draft for an unoutlined slug.
+
+    Gate 0 (R10) raises the card; this is what makes skipping it impossible.
+    Drafting is the expensive step, so the rule guards the *artifact* that marks
+    drafting as done rather than trusting the supervisor to ask first.
+    Slug-exact, because ``save_artifact`` takes a ``slug``.
+
+    Shaped exactly like R7: stateful, and therefore deferring when state is
+    unavailable rather than judging on state known to be missing. R10's
+    stateless ASK is what still covers gate 0 on the runner-local path.
+
+    A revision round re-stages the draft repeatedly and each of those passes,
+    since the outline approval is recorded once and holds for the slug. Gate 0
+    is one gate, not one per draft revision.
+    """
+    if not _state_available(event):
+        return _ALLOW
+
+    slug = str(args.get("slug", "")).strip() or "(no slug given)"
+    if slug in _outline_approved_slugs(state):
+        return _ALLOW
+    return {
+        "result": "DENY",
+        "reason": (
+            f"Refusing to stage a draft for '{slug}': this session has no "
+            f"human-approved outline for it, so nobody has signed off the "
+            f"angle. Stage the outline, call "
+            f"request_outline_approval(slug='{slug}') and have it approved "
+            f"before drafting. Drafting is the expensive step, and the outline "
+            f"gate is the cheap place to reject a wrong angle."
+        ),
+    }
+
+
 def _decide_backlog_write(
     event: PolicyEvent, args: dict[str, Any], state: dict[str, object]
 ) -> PolicyResponse:  # type: ignore[explicit-any]
     """Route one ``update_backlog`` write by the status it claims.
 
-    Two of the five statuses are interesting and for opposite reasons:
+    Two of the six statuses are interesting and for opposite reasons:
     ``APPROVED`` is a decision someone should make (gate 1, R5, ASK), and
     ``PUBLISHED`` is a claim that must be true (R4, DENY or ALLOW). ``READY``,
-    ``DRAFTED`` and ``EDITED`` describe work in progress and are never gated.
+    ``OUTLINED``, ``DRAFTED`` and ``EDITED`` describe work in progress and are
+    never gated -- ``OUTLINED`` included, because the human signature for the
+    outline is recorded by R10 on ``request_outline_approval``, not by the
+    status write that follows it.
     """
     status = str(args.get("status", "")).strip().upper()
     if status == _PUBLISHED_STATUS:
@@ -537,13 +596,112 @@ def _decide_backlog_write(
     return _ALLOW
 
 
-def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> PolicyResponse:
+def _decide_social_review(event: PolicyEvent, args: dict,
+                          state: dict[str, object]) -> PolicyResponse:
+    """R8 — GATE 2b. Ask a human to approve the staged social copy.
+
+    **The hole this closes.** R6 permits the *delegation* to
+    ``social_writer``, which happens before any copy exists, and R7 then ALLOWs
+    each ``save_artifact(kind="social")`` on purpose so one article does not
+    become three prompts. Nothing in between ever showed the human the text.
+    Four social files reached ``artifacts/social/`` with no approval recorded
+    against any of them, and the first human look came at gate 3 next to the
+    irreversible post.
+
+    This is the social twin of R5: it ASKS on a cheap, explicit call whose only
+    job is to carry a verdict, and :func:`_record_social_approval` writes the
+    record on the *result*. A declined call records nothing, because the engine
+    withholds ``state_updates`` from an unapproved call, so R9 keeps refusing
+    ``post_social`` until the copy is genuinely signed off.
+
+    The ASK is **stateless**, like R5, so the gate still appears on the
+    runner-local path where ``session_state`` is permanently empty. Only the
+    DENY below is stateful, and it defers when state is unavailable rather than
+    judging on state it knows is missing.
+    """
+    slug = str(args.get("slug", "")).strip() or "(no slug given)"
+
+    if _state_available(event) and slug not in _approved_slugs(state):
+        return {
+            "result": "DENY",
+            "reason": (
+                f"Refusing to review social copy for '{slug}': this session has "
+                f"no human-approved {_APPROVED_STATUS} write for it, so the "
+                f"article the copy derives from has not cleared gate 1. Approve "
+                f"the draft first."
+            ),
+        }
+
+    return {
+        "result": "ASK",
+        "reason": (
+            # Name the tool. The console recovers the tool identity from this
+            # reason when the elicitation preview omits it, and without the
+            # name the card fell back to showing the blog draft -- so a human
+            # approving social copy was shown the article instead, and read the
+            # card as a blog re-approval.
+            f"request_social_approval: R8 — human approval required for the "
+            f"social copy of '{slug}'. The "
+            f"staged variants are at artifacts/social/{slug}-x.md and "
+            f"artifacts/social/{slug}-linkedin.md; read them as they stand. "
+            f"Approving records the copy as signed off and lets gate 3 post it. "
+            f"Declining returns your reason to the supervisor, which must send it "
+            f"to social_writer, re-stage the copy, and ask again. Nothing is "
+            f"posted either way."
+        ),
+    }
+
+
+def _decide_outline_review(event: PolicyEvent, args: dict,
+                           state: dict[str, object]) -> PolicyResponse:
+    """R10 — GATE 0. Ask a human to approve the staged outline.
+
+    **The hole this closes.** Before this gate the first human decision in a
+    cycle arrived at gate 1, after a full draft and an editor loop had already
+    been paid for. A wrong *angle* therefore cost the same as a wrong sentence:
+    one slug ran 22 editor rounds and $61 without ever passing, and no earlier
+    point let a human say "wrong angle, start over".
+
+    This is the outline twin of R8. It ASKS on a cheap, explicit call whose only
+    job is to carry a verdict, and :func:`_record_outline_approval` writes the
+    record on the *result*. A declined call records nothing, because the engine
+    withholds ``state_updates`` from an unapproved call, so R11 keeps refusing
+    ``save_artifact(kind="draft")`` until the angle is genuinely signed off.
+
+    The ASK is **stateless**, like R5 and R8, so the gate still appears on the
+    runner-local path where ``session_state`` is permanently empty. Unlike R8
+    there is no stateful DENY in front of it: an outline is the first artifact
+    in the cycle, so there is no earlier approval it could depend on.
+    """
+    slug = str(args.get("slug", "")).strip() or "(no slug given)"
+
+    return {
+        "result": "ASK",
+        "reason": (
+            # Name the tool, for the same reason R8 does: the console recovers
+            # the tool identity from this reason when the elicitation preview
+            # omits it, and without the name the card falls back to showing the
+            # blog draft -- so a human approving an outline would be shown the
+            # article instead.
+            f"request_outline_approval: R10 — human approval required for the "
+            f"outline of '{slug}'. The staged outline is at "
+            f"artifacts/outlines/{slug}.md; read it as it stands. Approving "
+            f"records the angle as signed off and lets drafting begin. "
+            f"Declining returns your reason to the supervisor, which must send "
+            f"it to blog_writer, re-stage the outline, and ask again. No draft "
+            f"is written either way, which is the point: this is the cheap "
+            f"place to reject an angle."
+        ),
+    }
+
+
+def _decide_tool_call(event: PolicyEvent) -> PolicyResponse:
     """Dispatch a ``tool_call`` to the rule that owns its tool.
 
     Four of the five branches own a tool outright — ``update_backlog``
     (gate 1 / R4), ``sys_session_send`` (gate 2 / R6), ``save_artifact``
-    (gate 2 / R7) — and only the last one chains, applying R1 (DENY), R3
-    (DENY) and R2 (ASK) in that order to the two shipping tools of gate 3.
+    (gate 2 / R7) — and only the last one chains, applying R1 (DENY) and then
+    R2 (ASK) to the two shipping tools of gate 3.
     """
     tool = _tool_name(event)
     args = _tool_args(event.get("data"))
@@ -560,6 +718,10 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
         return _decide_social_derivation(event, args, state)
     if tool == _SAVE_ARTIFACT:
         return _decide_social_staging(event, args, state)
+    if tool == _SOCIAL_REVIEW:
+        return _decide_social_review(event, args, state)
+    if tool == _REQUEST_OUTLINE_APPROVAL:
+        return _decide_outline_review(event, args, state)
 
     # The rest of the producing tier — read_backlog and read_artifact — is
     # absent from _GUARDED_TOOLS and falls out here, ungated, on every call.
@@ -568,7 +730,7 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
 
     slug = str(args.get("slug", "")).strip() or "(no slug given)"
 
-    # R1 and R3 are stateful, and only the server engine persists state. The
+    # R1 is stateful, and only the server engine persists state. The
     # runner-local gate builds a fresh EvaluationContext per call and drops
     # returned state_updates (runner/policy.py), so its session_state is
     # permanently {} — deciding R1 there would deny EVERY post_social, a
@@ -595,28 +757,31 @@ def _decide_tool_call(event: PolicyEvent, max_articles_per_cycle: int) -> Policy
                 ),
             }
 
-        # R3 — the cycle's ceiling is a hard stop, not a prompt, and it counts
-        # ARTICLES (distinct slugs) rather than guarded calls. Shipping one
-        # article fully is normally three guarded calls — publish_content plus
-        # a post_social per channel — so counting calls would hard-stop the
-        # second article partway through. The rule is therefore: you may
-        # FINISH an article you have already started, but you may not START a
-        # new one past the ceiling. A slug already in this cycle's shipped set
-        # is never refused here, so no article is left published with its
-        # social copy stranded.
-        shipped = _cycle_shipped_slugs(state)
-        if slug not in shipped and len(shipped) >= max_articles_per_cycle:
+        # R9 — the copy itself must be signed off, not just the article. R1
+        # above checks gate 1 (the draft); this checks gate 2b (the text that
+        # will actually be posted). Both are required: a human can approve an
+        # article and still reject the tweet derived from it.
+        if tool == _POST_SOCIAL and slug not in _social_approved_slugs(state):
             return {
                 "result": "DENY",
                 "reason": (
-                    f"Per-cycle article ceiling reached: {len(shipped)} article(s) "
-                    f"already shipped in cycle {_cycle_id()} (limit "
-                    f"{max_articles_per_cycle} per cycle), and '{slug}' is not "
-                    f"one of them. {tool} for '{slug}' is refused until the next "
-                    f"cycle. Articles already started in this cycle may still be "
-                    f"finished."
+                    f"Posting social content for '{slug}' is denied: its staged "
+                    f"copy was never approved. Call "
+                    f"request_social_approval(slug='{slug}') and get a human "
+                    f"verdict on the text first. An approved article does not "
+                    f"imply approved short-form copy."
                 ),
             }
+
+        # The per-cycle article ceiling (R3) used to sit here. It was removed,
+        # not relaxed: it could not survive one session per slug. Every record
+        # this policy keeps lives in per-session ``session_state``, so with
+        # fan-out each session counted only its OWN article and the ceiling
+        # never fired -- measured at a ceiling of 3, the fourth article is
+        # DENIED sequentially and ALLOWED across four sessions. A limit that
+        # silently stops applying is worse than no limit, so it moved to the
+        # console, which counts shipping receipts on DISK via
+        # ``content_store.shipped_today`` and therefore sees every session.
 
     # R2 — anything else that ships needs a human signature.
     channel = str(args.get("channel", "")).strip()
@@ -663,6 +828,62 @@ def _record_approved_slug(event: PolicyEvent, payload: object) -> PolicyResponse
     return {
         "result": "ALLOW",
         "state_updates": [{"key": _APPROVED_SLUGS_KEY, "action": "set", "value": value}],
+    }
+
+
+def _record_outline_approval(event: PolicyEvent, payload: object) -> PolicyResponse:
+    """Record a slug whose outline a human just approved (gate 0 / R10).
+
+    Runs on the *result*, so reaching here means R10's ASK was answered
+    affirmatively: the engine withholds ``state_updates`` from a call that was
+    never approved. A declined review therefore leaves this record untouched and
+    R11 keeps refusing ``save_artifact(kind="draft")``, which is exactly the
+    behaviour an outline revise loop needs.
+    """
+    if not _succeeded(payload):
+        return _ALLOW
+    result = payload if isinstance(payload, dict) else {}
+    slug = str(result.get("slug", "")).strip()
+    if not slug:
+        args = _tool_args(event.get("request_data"))
+        slug = str(args.get("slug", "")).strip()
+    if not slug:
+        return _ALLOW
+
+    seen = _outline_approved_slugs(event.get("session_state") or {})
+    if slug in seen:
+        return _ALLOW
+    return {
+        "result": "ALLOW",
+        "state_updates": [_set_state(_OUTLINE_APPROVED_KEY, [*seen, slug])],
+    }
+
+
+def _record_social_approval(event: PolicyEvent, payload: object) -> PolicyResponse:
+    """Record a slug whose social copy a human just approved (gate 2b / R8).
+
+    Runs on the *result*, so reaching here means R8's ASK was answered
+    affirmatively: the engine withholds ``state_updates`` from a call that was
+    never approved. A declined review therefore leaves this record untouched
+    and R9 keeps refusing ``post_social``, which is exactly the behaviour a
+    revise loop needs.
+    """
+    if not _succeeded(payload):
+        return _ALLOW
+    result = payload if isinstance(payload, dict) else {}
+    slug = str(result.get("slug", "")).strip()
+    if not slug:
+        args = _tool_args(event.get("request_data"))
+        slug = str(args.get("slug", "")).strip()
+    if not slug:
+        return _ALLOW
+
+    seen = _social_approved_slugs(event.get("session_state") or {})
+    if slug in seen:
+        return _ALLOW
+    return {
+        "result": "ALLOW",
+        "state_updates": [_set_state(_SOCIAL_APPROVED_KEY, [*seen, slug])],
     }
 
 
@@ -755,12 +976,6 @@ def _record_shipping_progress(
     state = event.get("session_state") or {}
     updates: list[dict[str, object]] = []
 
-    shipped = _cycle_shipped_slugs(state)
-    if slug not in shipped:
-        updates.append(
-            _set_state(_CYCLE_SLUGS_KEY, {"cycle": _cycle_id(), "slugs": [*shipped, slug]})
-        )
-
     progress = _ship_progress(state)
     entry = dict(progress.get(slug) or {})
     advanced = False
@@ -790,9 +1005,14 @@ def _decide_tool_result(event: PolicyEvent) -> PolicyResponse:
     output on ASK / DENY and the runner collapses a result ASK into a denial.
     """
     tool = _tool_name(event)
-    if tool not in {_UPDATE_BACKLOG, _SAVE_ARTIFACT, *_GUARDED_TOOLS}:
+    if tool not in {_UPDATE_BACKLOG, _SAVE_ARTIFACT, _SOCIAL_REVIEW,
+                    _REQUEST_OUTLINE_APPROVAL, *_GUARDED_TOOLS}:
         return _ALLOW
     payload = _result_payload(event.get("data"))
+    if tool == _REQUEST_OUTLINE_APPROVAL:
+        return _record_outline_approval(event, payload)
+    if tool == _SOCIAL_REVIEW:
+        return _record_social_approval(event, payload)
     if tool == _UPDATE_BACKLOG:
         return _record_approved_slug(event, payload)
     if tool == _SAVE_ARTIFACT:
@@ -800,31 +1020,27 @@ def _decide_tool_result(event: PolicyEvent) -> PolicyResponse:
     return _record_shipping_progress(event, tool, payload)
 
 
-def publish_gate(
-    *,
-    max_articles_per_cycle: int = 3,
-) -> PolicyCallable:
+def publish_gate() -> PolicyCallable:
     """Factory: three human gates, with drafting and editing left free.
 
-    Gate 1 is the draft (R5), gate 2 is social derivation (R6, R7), gate 3 is
-    shipping (R1, R3, R2). R4 gates nothing and only adjudicates the terminal
+    Gate 1 is the draft (R5), social derivation is ordered but unasked
+    (R6, R7), gate 3 is
+    shipping (R1, R2). R4 gates nothing and only adjudicates the terminal
     ``PUBLISHED`` claim. See the module docstring for the ordering and for why
     gates 2 and 3 inherit gate 1's signature.
 
-    :param max_articles_per_cycle: Distinct articles (backlog slugs) that may
-        be shipped in one daily cycle. Once that many have shipped, the first
-        guarded call for a NEW slug is refused until the next cycle; slugs
-        already counted may still finish their remaining posts. Note this
-        caps the articles a cycle may START, not the number of shipping
-        actions: an article already counted can be re-shipped within the same
-        cycle, though R2 still ASKs on every one of those calls.
+    Takes no arguments. It used to accept ``max_articles_per_cycle`` and
+    enforce a daily article ceiling as R3; that moved to the console, which
+    counts shipping receipts on disk and so can see every session. See the
+    note where R3 used to stand.
+
     :returns: A one-argument policy callable.
     """
 
     def evaluate(event: PolicyEvent) -> PolicyResponse:
         phase = event.get("type")
         if phase == "tool_call":
-            return _decide_tool_call(event, max_articles_per_cycle)
+            return _decide_tool_call(event)
         if phase == "tool_result":
             return _decide_tool_result(event)
         return _ALLOW
@@ -853,18 +1069,6 @@ POLICY_REGISTRY: list[dict[str, Any]] = [  # type: ignore[explicit-any]
             "Drafting, editing, research and outline/draft/cycle staging stay "
             "ungated, as does update_backlog for READY, DRAFTED and EDITED."
         ),
-        "params_schema": {
-            "type": "object",
-            "properties": {
-                "max_articles_per_cycle": {
-                    "type": "integer",
-                    "description": (
-                        "Distinct articles (slugs) a cycle may start shipping before a "
-                        "new one is refused"
-                    ),
-                    "default": 3,
-                },
-            },
-        },
+        "params_schema": {"type": "object", "properties": {}},
     },
 ]

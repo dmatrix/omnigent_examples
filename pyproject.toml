@@ -6,8 +6,30 @@ requires-python = ">=3.12"
 license = "Apache-2.0"
 dependencies = [
     "pandas",
-    "mlflow",
+    "mlflow==3.19.0",
     "numpy",
     "openai",
     "pytest>=9.1.1",
 ]
+
+# The content_factory Streamlit operator console. Optional because the examples
+# themselves need neither package, and the tests for the console's pure logic
+# (test_console_gates.py, test_content_store.py) are stdlib-only by design.
+# streamlit>=1.37 is the floor for st.fragment(run_every=...), which the
+# console's three polling panels are built on.
+[project.optional-dependencies]
+console = [
+    "streamlit>=1.37",
+    "httpx>=0.27",
+]
+
+# This repo is a collection of runnable examples, not an importable package, so
+# there is nothing to discover and nothing to build. Saying so explicitly is
+# required, not cosmetic: setuptools' flat-layout auto-discovery walks the repo
+# root, finds directories like `images/` and MLflow's `mlartifacts/` and run-id
+# folders, and refuses to build at all --
+# "error: Multiple top-level packages discovered in a flat-layout".
+# That made `uv pip install -e '.[console]'` fail before it ever looked at the
+# dependency list, which is the documented way to install the console.
+[tool.setuptools]
+py-modules = []

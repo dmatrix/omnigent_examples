@@ -1,0 +1,373 @@
+<!DOCTYPE html>
+<!--
+  Static visual mockup of the content_factory Streamlit operator console.
+  No app code — this is a styling/layout study rendered to PNG via headless
+  Chrome, so the layout argument can be settled before anything is built.
+
+  Styled to Streamlit's default light theme: Source Sans Pro, #FF4B4B primary,
+  #F0F2F6 secondary background, st.metric / st.dataframe / st.container(border)
+  treatments.
+
+  Populated with the factory's REAL state as of 2026-12-07: the seven live
+  backlog.md entries and the actual artifacts/drafts/contextual-policies.md.
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Content Factory — operator console (mockup)</title>
+<style>
+  :root {
+    --text: #31333F;
+    --faint: rgba(49, 51, 63, 0.6);
+    --line: rgba(49, 51, 63, 0.2);
+    --hairline: rgba(49, 51, 63, 0.1);
+    --bg2: #F0F2F6;
+    --primary: #FF4B4B;
+    --green: #21C354;
+    --amber: #FFBD45;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: "Source Sans Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    color: var(--text);
+    background: #fff;
+    font-size: 16px;
+    -webkit-font-smoothing: antialiased;
+  }
+  .app { display: flex; min-height: 100vh; }
+
+  /* ── sidebar ─────────────────────────────────────────────── */
+  .sidebar {
+    width: 336px; flex: 0 0 336px;
+    background: var(--bg2);
+    padding: 2.5rem 1.5rem 1.5rem;
+  }
+  .sidebar h1 { font-size: 1.5rem; font-weight: 600; margin: 0 0 0.25rem; }
+  .sidebar .sub { font-size: 0.875rem; color: var(--faint); margin-bottom: 1.75rem; }
+  .side-h {
+    font-size: 0.75rem; font-weight: 700; letter-spacing: 0.05em;
+    text-transform: uppercase; color: var(--faint);
+    margin: 1.75rem 0 0.6rem;
+  }
+  .light { display: flex; align-items: center; gap: 0.5rem; padding: 0.3rem 0; font-size: 0.875rem; }
+  .dot { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 9px; }
+  .dot.ok { background: var(--green); }
+  .dot.warn { background: var(--amber); }
+  .light .k { font-weight: 600; }
+  .light .v { color: var(--faint); font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.78rem; }
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center;
+    gap: 0.4rem; width: 100%;
+    font-family: inherit; font-size: 0.9rem; font-weight: 600;
+    padding: 0.45rem 0.9rem; border-radius: 0.5rem;
+    border: 1px solid var(--line); background: #fff; color: var(--text);
+    cursor: pointer; margin-top: 0.5rem;
+  }
+  .btn.primary { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .btn.ghost { background: transparent; }
+  .cap { font-size: 0.8rem; color: var(--faint); line-height: 1.5; }
+  /* Label above value, value on one line. A long path like
+     ~/git-repos/omnigent_examples otherwise breaks at the hyphen and reads as
+     two unrelated fragments; ellipsis is the honest overflow, not a mid-token wrap. */
+  .kv { margin-bottom: 0.55rem; }
+  .kv .kk { display: block; font-size: 0.72rem; color: var(--faint); line-height: 1.3; }
+  .kv code, .kv .vv {
+    display: block;
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+    font-size: 0.76rem; color: var(--text);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+
+  /* ── main ────────────────────────────────────────────────── */
+  .main { flex: 1; padding: 2.5rem 3rem 3rem; max-width: 1240px; }
+  .topbar { display: flex; align-items: flex-start; justify-content: space-between; gap: 2rem; }
+  .topbar h2 { font-size: 2.25rem; font-weight: 700; margin: 0 0 0.3rem; letter-spacing: -0.01em; }
+  .runbtn {
+    font-family: inherit; font-size: 1rem; font-weight: 600;
+    padding: 0.55rem 1.4rem; border-radius: 0.5rem;
+    background: var(--primary); color: #fff; border: 1px solid var(--primary);
+    cursor: pointer; white-space: nowrap;
+  }
+  .runbtn[disabled] { opacity: 0.45; cursor: not-allowed; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 0.4rem;
+    font-size: 0.8rem; font-weight: 600;
+    padding: 0.2rem 0.6rem; border-radius: 1rem;
+    background: rgba(255, 189, 69, 0.18); color: #926C05;
+  }
+
+  /* metrics */
+  .metrics { display: flex; gap: 2.5rem; margin: 1.75rem 0 0.5rem; }
+  .metric .label { font-size: 0.875rem; color: var(--faint); }
+  .metric .value { font-size: 2.1rem; font-weight: 600; line-height: 1.2; }
+  .metric .note { font-size: 0.75rem; color: var(--faint); }
+
+  h3.sec { font-size: 1.3rem; font-weight: 600; margin: 2.25rem 0 0.2rem; }
+  .sec-row { display: flex; align-items: baseline; justify-content: space-between; }
+  .refresh { font-size: 0.78rem; color: var(--faint); font-family: "SF Mono", ui-monospace, Menlo, monospace; }
+
+  /* dataframe */
+  table { width: 100%; border-collapse: collapse; font-size: 0.875rem; margin-top: 0.75rem;
+          border: 1px solid var(--hairline); border-radius: 0.5rem; overflow: hidden; }
+  thead th {
+    background: var(--bg2); text-align: left; font-weight: 600;
+    padding: 0.5rem 0.75rem; color: var(--faint);
+    font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.03em;
+    border-bottom: 1px solid var(--hairline);
+  }
+  tbody td { padding: 0.5rem 0.75rem; border-bottom: 1px solid var(--hairline); }
+  tbody tr:last-child td { border-bottom: none; }
+  tbody tr.sel { background: rgba(255, 75, 75, 0.05); }
+  td.slug { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.82rem; }
+  .pill { font-size: 0.72rem; font-weight: 700; padding: 0.12rem 0.5rem; border-radius: 0.25rem; letter-spacing: 0.02em; }
+  .pill.pub { background: rgba(33, 195, 84, 0.16); color: #0B6B2B; }
+  .pill.draft { background: rgba(255, 189, 69, 0.2); color: #926C05; }
+  .pill.ready { background: var(--bg2); color: var(--faint); }
+  .tick { color: var(--green); font-weight: 700; }
+  .dash { color: rgba(49, 51, 63, 0.25); }
+
+  /* gate card */
+  .gate {
+    border: 1px solid var(--line); border-left: 4px solid var(--amber);
+    border-radius: 0.5rem; padding: 1.1rem 1.25rem; margin-top: 0.9rem;
+    background: #fff;
+  }
+  .gate .hdr { display: flex; align-items: center; gap: 0.6rem; font-size: 1.02rem; font-weight: 700; }
+  .gate .gtag {
+    font-size: 0.7rem; font-weight: 700; letter-spacing: 0.04em;
+    background: rgba(255, 189, 69, 0.22); color: #926C05;
+    padding: 0.15rem 0.45rem; border-radius: 0.25rem;
+  }
+  .gate code { font-family: "SF Mono", ui-monospace, Menlo, monospace; font-size: 0.86rem; }
+  .reason {
+    font-size: 0.86rem; color: var(--faint); margin: 0.55rem 0 0.9rem; line-height: 1.5;
+  }
+  .reason b { color: var(--text); font-weight: 600; }
+  .previewlab { font-size: 0.8rem; color: var(--faint); margin-bottom: 0.3rem; }
+  .preview {
+    border: 1px solid var(--line); border-radius: 0.5rem; background: #FAFBFC;
+    padding: 0.8rem 0.9rem; max-height: 232px; overflow: hidden; position: relative;
+    font-size: 0.84rem; line-height: 1.62;
+  }
+  .preview .md-h1 { font-size: 1.02rem; font-weight: 700; margin: 0 0 0.35rem; }
+  .preview .md-em { font-style: italic; color: var(--faint); margin: 0 0 0.6rem; }
+  .preview .md-h2 { font-size: 0.92rem; font-weight: 700; margin: 0.7rem 0 0.3rem; }
+  .preview p { margin: 0 0 0.5rem; }
+  .fade {
+    position: absolute; left: 0; right: 0; bottom: 0; height: 56px;
+    background: linear-gradient(rgba(250,251,252,0), #FAFBFC 72%);
+  }
+  .gate .foot { display: flex; align-items: center; gap: 0.6rem; margin-top: 0.9rem; }
+  .gate .btn { width: auto; margin: 0; }
+  .gate .btn.appr { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .age { font-size: 0.8rem; color: var(--faint); margin-left: auto; }
+
+  /* progress */
+  .prog { border: 1px solid var(--hairline); border-radius: 0.5rem; margin-top: 0.75rem; overflow: hidden; }
+  .prow {
+    display: flex; align-items: center; gap: 0.7rem;
+    padding: 0.44rem 0.9rem; font-size: 0.86rem;
+    border-bottom: 1px solid var(--hairline);
+    font-family: "SF Mono", ui-monospace, Menlo, monospace;
+  }
+  .prow:last-child { border-bottom: none; }
+  .prow.wait { background: rgba(255, 189, 69, 0.08); }
+  .prow .mk { width: 1rem; text-align: center; }
+  .prow .mk.ok { color: var(--green); }
+  .prow .mk.pause { color: #926C05; }
+  .prow .tool { font-weight: 600; }
+  .prow .det { color: var(--faint); font-family: "Source Sans Pro", sans-serif; }
+  .banner {
+    margin-top: 1.5rem; font-size: 0.8rem; color: var(--faint);
+    border-top: 1px solid var(--hairline); padding-top: 0.9rem;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <!-- ══ sidebar ══ -->
+  <aside class="sidebar">
+    <h1>Content Factory</h1>
+    <div class="sub">operator console</div>
+
+    <div class="side-h">Preflight</div>
+    <div class="light"><span class="dot ok"></span><span class="k">server</span><span class="v">127.0.0.1:7700</span></div>
+    <div class="light"><span class="dot ok"></span><span class="k">agent</span><span class="v">content_factory</span></div>
+    <div class="light"><span class="dot ok"></span><span class="k">host</span><span class="v">online · claude-sdk</span></div>
+    <div class="light"><span class="dot ok"></span><span class="k">session</span><span class="v">conv_8f3a1c…</span></div>
+
+    <div class="side-h">Session</div>
+    <div class="kv"><span class="kk">label</span><code>console=content_factory</code></div>
+    <div class="kv"><span class="kk">workspace</span><code>~/git-repos/omnigent_examples</code></div>
+    <div class="kv"><span class="kk">gate memory</span><span class="vv">1 approved slug</span></div>
+    <button class="btn ghost">Start fresh session</button>
+    <div class="cap" style="margin-top:0.4rem">Clears gate memory. Requires confirmation.</div>
+
+    <div class="side-h">Refresh</div>
+    <div class="cap">gates 2s · progress 3s · dashboard 5s</div>
+
+    <div class="side-h">Content root</div>
+    <div class="cap"><code>examples/content_factory</code><br>7 backlog entries · 2 published</div>
+  </aside>
+
+  <!-- ══ main ══ -->
+  <main class="main">
+    <div class="topbar">
+      <div>
+        <h2>Content Factory</h2>
+        <span class="chip">⏸ cycle running — 1 gate awaiting you</span>
+      </div>
+      <button class="runbtn" disabled>Run Cycle</button>
+    </div>
+
+    <div class="metrics">
+      <div class="metric">
+        <div class="label">Published all-time</div>
+        <div class="value">2</div>
+      </div>
+      <div class="metric">
+        <div class="label">Shipped today</div>
+        <div class="value">0</div>
+        <div class="note">from disk receipts</div>
+      </div>
+      <div class="metric">
+        <div class="label">Daily ceiling</div>
+        <div class="value">5</div>
+        <div class="note">configured, not live policy state</div>
+      </div>
+      <div class="metric">
+        <div class="label">Backlog READY</div>
+        <div class="value">3</div>
+      </div>
+    </div>
+
+    <!-- dashboard -->
+    <div class="sec-row">
+      <h3 class="sec">Dashboard</h3>
+      <span class="refresh">⟳ 5s · from disk</span>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:27%">slug</th><th style="width:12%">status</th>
+          <th>outline</th><th>draft</th><th>social</th><th>published</th><th>posted</th>
+          <th style="width:13%">last ship</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="slug">build-content-factories</td>
+          <td><span class="pill pub">PUBLISHED</span></td>
+          <td class="tick">✓</td><td class="tick">✓</td><td class="tick">x · in</td>
+          <td class="tick">3 files</td><td class="tick">x · in</td>
+          <td>Nov 28</td>
+        </tr>
+        <tr>
+          <td class="slug">mlflow-auto-issue-detection</td>
+          <td><span class="pill pub">PUBLISHED</span></td>
+          <td class="tick">✓</td><td class="tick">✓</td><td class="tick">x · in</td>
+          <td class="tick">3 files</td><td class="tick">x · in</td>
+          <td>Dec 4</td>
+        </tr>
+        <tr class="sel">
+          <td class="slug">contextual-policies</td>
+          <td><span class="pill draft">DRAFTED</span></td>
+          <td class="tick">✓</td><td class="tick">✓</td><td class="dash">—</td>
+          <td class="dash">—</td><td class="dash">—</td>
+          <td class="dash">—</td>
+        </tr>
+        <tr>
+          <td class="slug">cross-harness-delegation</td>
+          <td><span class="pill draft">DRAFTED</span></td>
+          <td class="tick">✓</td><td class="tick">✓</td><td class="dash">—</td>
+          <td class="dash">—</td><td class="dash">—</td>
+          <td class="dash">—</td>
+        </tr>
+        <tr>
+          <td class="slug">stateful-risk-scoring</td>
+          <td><span class="pill ready">READY</span></td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+        </tr>
+        <tr>
+          <td class="slug">guarded-tools-escalation</td>
+          <td><span class="pill ready">READY</span></td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+        </tr>
+        <tr>
+          <td class="slug">recurring-schedules</td>
+          <td><span class="pill ready">READY</span></td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+          <td class="dash">—</td><td class="dash">—</td><td class="dash">—</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <!-- gates -->
+    <div class="sec-row">
+      <h3 class="sec">Gates awaiting you <span style="color:var(--primary)">(1)</span></h3>
+      <span class="refresh">⟳ 2s · from server</span>
+    </div>
+
+    <div class="gate">
+      <div class="hdr">
+        <span class="gtag">GATE 1</span>
+        <code>update_backlog → APPROVED</code>
+        <span style="color:var(--faint)">·</span>
+        <code>contextual-policies</code>
+      </div>
+      <div class="reason">
+        <b>publish_gate:</b> R5 — human approval required before writing
+        <code>APPROVED</code> for <code>contextual-policies</code>.
+        The draft is at <code>artifacts/drafts/contextual-policies.md</code> — read it now.
+      </div>
+
+      <div class="previewlab">artifacts/drafts/contextual-policies.md &nbsp;·&nbsp; 12,627 bytes &nbsp;·&nbsp; read from disk</div>
+      <div class="preview">
+        <div class="md-h1">How Omnigent's Contextual Policies Gate Data, Not Just Tools</div>
+        <div class="md-em">Locking a tool is easy. Knowing when to let it run is the whole job.</div>
+        <div class="md-h2">The Limit of Tool-Level Controls</div>
+        <p>Tool lists are blunt. Your agent can have a tool that looks harmless in one
+        moment and expensive in the next, because the risk often comes from what your
+        session has already done rather than from the tool name itself. In the content
+        factory, drafting, editing, and most backlog updates run freely, while outward
+        shipping is gated later in the workflow.</p>
+        <p>That split shows you a basic truth: your real control point is often the
+        moment, not the mechanism.</p>
+        <div class="fade"></div>
+      </div>
+
+      <div class="foot">
+        <button class="btn appr">Approve</button>
+        <button class="btn">Reject</button>
+        <button class="btn ghost">Open draft ↗</button>
+        <span class="age">waiting 4m 12s · auto-denies in 23h 55m</span>
+      </div>
+    </div>
+
+    <!-- progress -->
+    <div class="sec-row">
+      <h3 class="sec">Run progress</h3>
+      <span class="refresh">⟳ 3s · from server</span>
+    </div>
+    <div class="prog">
+      <div class="prow"><span class="mk ok">✓</span><span class="tool">read_backlog</span><span class="det">next READY → contextual-policies</span></div>
+      <div class="prow"><span class="mk ok">✓</span><span class="tool">save_artifact</span><span class="det">outline → artifacts/outlines/contextual-policies.md</span></div>
+      <div class="prow"><span class="mk ok">✓</span><span class="tool">sys_session_send</span><span class="det">→ blog_writer (codex · databricks-gpt-5-4)</span></div>
+      <div class="prow"><span class="mk ok">✓</span><span class="tool">save_artifact</span><span class="det">draft → artifacts/drafts/contextual-policies.md · 12.6 KB</span></div>
+      <div class="prow"><span class="mk ok">✓</span><span class="tool">sys_session_send</span><span class="det">→ editor · verdict PASS</span></div>
+      <div class="prow wait"><span class="mk pause">⏸</span><span class="tool">update_backlog</span><span class="det">status=APPROVED — parked on GATE 1</span></div>
+    </div>
+
+    <div class="banner">
+      Mockup · no app code. Dashboard is read from <code>backlog.md</code> and
+      <code>artifacts/</code> on disk; gates and progress come from the Omnigent server over
+      <code>/v1</code>. Real factory state as of 2026-12-07.
+    </div>
+  </main>
+</div>
+</body>
+</html>
