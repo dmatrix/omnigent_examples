@@ -65,8 +65,13 @@ RUNNER_LOCAL = {"conversation_id": None}  # no engine, no persisted state
 
 
 def gate():
-    """A fresh policy callable at the documented default ceiling."""
-    return pg.publish_gate(max_articles_per_cycle=MAX_ARTICLES)
+    """A fresh policy callable.
+
+    Takes no arguments: the daily article ceiling moved out of this policy to
+    the console, because its record was per-session and so never fired once a
+    cycle ran one session per slug.
+    """
+    return pg.publish_gate()
 
 
 class Session:
@@ -121,6 +126,23 @@ class Session:
 
     # -- convenience flows ------------------------------------------------
 
+    def gate0(self, slug: str) -> dict[str, object]:
+        """Step 2a's gating decision: R10's ASK on the staged outline."""
+        return self.call("request_outline_approval", slug=slug)
+
+    def approve_outline(self, slug: str) -> None:
+        """Gate 0 having been approved: the angle is signed off.
+
+        Required before any draft can be staged now. R11 denies drafting for a
+        slug whose outline no human read, which is what makes the cheap gate
+        impossible to skip on the way to the expensive step.
+        """
+        self.result(
+            "request_outline_approval",
+            {"slug": slug, "outline": "## working title\n- a point"},
+            slug=slug,
+        )
+
     def gate1(self, slug: str) -> dict[str, object]:
         """Step 8's gating decision: gate 1's ASK on the APPROVED write."""
         return self.call("update_backlog", slug=slug, status="APPROVED")
@@ -138,6 +160,23 @@ class Session:
     def stage_social_call(self, slug: str, variant: str = "x") -> dict[str, object]:
         """Step 10's gating decision: gate 2's slug-exact backstop."""
         return self.call("save_artifact", kind="social", slug=slug, variant=variant)
+
+    def gate2b(self, slug: str) -> dict[str, object]:
+        """Step 10a's gating decision: R8's ASK on the staged social copy."""
+        return self.call("request_social_approval", slug=slug)
+
+    def approve_social(self, slug: str) -> None:
+        """Gate 2b having been approved: the copy is signed off.
+
+        Required before ``post_social`` now. R9 denies posting copy no human
+        read, which is the hole that let four social files reach disk with no
+        approval recorded against any of them.
+        """
+        self.result(
+            "request_social_approval",
+            {"slug": slug, "variants": {"x": "...", "linkedin": "..."}},
+            slug=slug,
+        )
 
     def approve(self, slug: str) -> None:
         """Step 8 having been approved at gate 1: the entry reaches APPROVED."""
@@ -175,9 +214,11 @@ class Session:
         )
 
     def ship(self, slug: str, *channels: str) -> None:
-        """A full article: approve, stage, publish, post every staged channel."""
+        """A full article: approve, stage, approve the copy, publish, post."""
         self.approve(slug)
         self.stage_social(slug, *channels)
+        if channels:
+            self.approve_social(slug)
         self.publish(slug)
         for channel in channels:
             self.post(slug, channel)
@@ -188,11 +229,11 @@ class Session:
 
     # -- views over state -------------------------------------------------
 
-    def cycle_slugs(self) -> list[str]:
-        return pg._cycle_shipped_slugs(self.state)
-
     def approved(self) -> list[str]:
         return pg._approved_slugs(self.state)
+
+    def social_approved(self) -> list[str]:
+        return pg._social_approved_slugs(self.state)
 
     def progress(self, slug: str) -> dict[str, object]:
         return pg._ship_progress(self.state).get(slug, {})
@@ -220,69 +261,22 @@ class clock_at:
         pg.datetime = self.real
 
 
-# ══ R3 — the ceiling counts ARTICLES, not guarded calls ════════════════════
-
-
-def test_ceiling_counts_articles_not_guarded_calls():
-    s = Session()
-    s.ship("alpha", "x", "linkedin")  # 3 guarded calls
-    assert s.cycle_slugs() == ["alpha"]
-    s.ship("bravo", "x", "linkedin")  # 6 guarded calls
-    assert s.cycle_slugs() == ["alpha", "bravo"]
-    # Counting calls would already have hard-stopped at the ceiling of 3.
-    assert s.call("publish_content", slug="charlie")["result"] == "ASK"
-
-
-def test_finish_what_you_started_but_do_not_start_a_new_one():
-    s = Session()
-    for slug in ("alpha", "bravo"):
-        s.ship(slug, "x", "linkedin")
-    s.approve("charlie")
-    s.stage_social("charlie", "x", "linkedin")
-    s.publish("charlie")
-    assert s.cycle_slugs() == ["alpha", "bravo", "charlie"]  # at the ceiling
-
-    # The in-flight article finishes: its slug is already counted.
-    for channel in ("x", "linkedin"):
-        assert s.call("post_social", slug="charlie", channel=channel)["result"] == "ASK"
-        s.post("charlie", channel)
-    assert s.cycle_slugs() == ["alpha", "bravo", "charlie"]  # no inflation
-
-    # A new article does not begin.
-    s.approve("delta")
-    denied = s.call("publish_content", slug="delta")
-    assert denied["result"] == "DENY"
-    assert "article ceiling reached" in denied["reason"]
-    assert "may still be finished" in " ".join(denied["reason"].split())
-    # Approved, so this is R3 talking, not R1.
-    assert s.call("post_social", slug="delta", channel="x")["result"] == "DENY"
-
-
-def test_cycle_set_is_keyed_on_the_utc_day():
-    s = Session()
-    for slug in ("a1", "a2", "a3"):
-        s.ship(slug, "x")
-    stored = json.loads(s.state[pg._CYCLE_SLUGS_KEY])
-    assert stored["cycle"] == datetime.now(UTC).strftime("%Y-%m-%d")
-    assert sorted(stored) == ["cycle", "slugs"]
-
-    with clock_at(datetime.now(UTC) + timedelta(days=1)):
-        assert s.cycle_slugs() == []  # yesterday's cycle is stale
-        s.approve("a4")
-        assert s.call("publish_content", slug="a4")["result"] == "ASK"
-        s.publish("a4")
-        assert s.cycle_slugs() == ["a4"]  # the new cycle starts clean
-
-
-def test_failed_shipping_call_does_not_consume_the_ceiling():
-    s = Session()
-    s.approve("foxtrot")
-    s.result("publish_content", {"error": "Draft artifact not found"}, slug="foxtrot")
-    assert s.cycle_slugs() == []
-    assert s.progress("foxtrot") == {}
-    denied = s.mark_published("foxtrot")
-    assert denied["result"] == "DENY"
-    assert "no successful publish_content or post_social" in denied["reason"]
+# ══ the article ceiling: gone from here, enforced by the console ═══════════
+#
+# R3 used to live here and these four tests covered it: the ceiling counted
+# ARTICLES rather than guarded calls, let you finish an article you had already
+# started, reset on the UTC day boundary, and was not consumed by a failed call.
+#
+# It was removed rather than relaxed. Every record this policy keeps lives in
+# per-session ``session_state``, so a cycle that runs one session per slug has
+# each session counting only its own article -- measured at a ceiling of 3, the
+# fourth article is DENIED sequentially and ALLOWED across four sessions. A
+# limit that silently stops applying is worse than no limit.
+#
+# It now lives in the console, which counts shipping receipts on DISK via
+# ``content_store.shipped_today`` and therefore sees every session. Its spec is
+# ``tests/test_console_registry.py`` (admission) and
+# ``tests/test_console_scheduler.py`` (the ceiling blocking a dispatch).
 
 
 # ══ R1 / R2 — unchanged by R4 ══════════════════════════════════════════════
@@ -302,6 +296,7 @@ def test_r1_does_not_apply_to_publish_content():
 def test_r2_asks_and_names_the_artifact():
     s = Session()
     s.approve("echo")
+    s.approve_social("echo")
     social = s.call("post_social", slug="echo", channel="x")
     assert social["result"] == "ASK"
     assert "x short-form post" in social["reason"]
@@ -460,28 +455,34 @@ def test_r4_defers_on_the_runner_local_path():
 def test_r4_survives_the_midnight_straddle():
     """A publish at 23:59 and its status write at 00:01 must still be ALLOWED.
 
-    This is why R4 reads the session-scoped progress record and not the
-    cycle-scoped ceiling set, which resets at the UTC day boundary.
+    This is why R4 reads the session-scoped progress record: an article does
+    not become unshipped at midnight. A day-scoped record would have, which is
+    what the now-removed ceiling used -- and why the two were never allowed to
+    share a key.
     """
     s = Session()
     s.ship("november", "x", "linkedin")
     assert s.mark_published("november") == {"result": "ALLOW"}
 
     with clock_at(datetime.now(UTC) + timedelta(days=1)):
-        assert s.cycle_slugs() == []  # the ceiling reset, as designed
-        assert s.progress("november")["published"] is True  # progress did not
+        assert s.progress("november")["published"] is True  # survives midnight
         assert s.mark_published("november") == {"result": "ALLOW"}
 
 
-def test_the_two_state_scopes_stay_separate():
+def test_ship_progress_is_session_scoped_and_never_resets():
+    """What is left after the day-scoped ceiling record was removed.
+
+    This file used to assert that two scopes coexisted without leaking into
+    each other. Only one remains, and its defining property is the one the
+    ceiling did NOT have: it accumulates for the life of the session and does
+    not roll over at midnight.
+    """
     s = Session()
     s.ship("oscar", "x")
-    assert s.cycle_slugs() == ["oscar"]
     with clock_at(datetime.now(UTC) + timedelta(days=2)):
         s.ship("papa", "x")
-        assert s.cycle_slugs() == ["papa"]  # cycle-scoped: only today's
     progress = pg._ship_progress(s.state)
-    assert sorted(progress) == ["oscar", "papa"]  # session-scoped: both
+    assert sorted(progress) == ["oscar", "papa"], "both days, one record"
 
 
 # ══ R4 must not disturb the other rules ═══════════════════════════════════
@@ -492,6 +493,7 @@ def test_an_approved_write_still_registers_with_r4_present():
     assert s.gate1("quebec")["result"] == "ASK"
     s.approve("quebec")
     assert s.approved() == ["quebec"]
+    s.approve_social("quebec")
     assert s.call("post_social", slug="quebec", channel="x")["result"] == "ASK"
 
 
@@ -507,7 +509,6 @@ def test_a_published_write_neither_removes_nor_forges_an_approval():
     )
     assert recorded == {"result": "ALLOW"}  # no state_updates
     assert s.approved() == ["romeo"]  # R1's record survives
-    assert s.cycle_slugs() == ["romeo"]  # no ceiling slot consumed
     assert s.call("post_social", slug="romeo", channel="linkedin")["result"] == "ASK"
 
     # ...and PUBLISHED alone never forges an approval.
@@ -564,47 +565,59 @@ def test_a_declined_gate1_records_nothing_and_blocks_both_later_gates():
     assert s.call("post_social", slug="whiskey", channel="x")["result"] == "DENY"
 
 
-# ══ GATE 2 — R6, social copy is derived from the signed draft ═════════════
+# ══ R6 — social copy is ORDERED after gate 1, but not separately approved ══
+#
+# R6 used to ASK as well as DENY. The card was removed: gate 1 had just signed
+# the draft and no social copy existed yet, so it collected a second signature
+# on one decision before there was anything new to read. What survives is the
+# ordering guarantee -- copy cannot be derived from an unsigned draft -- and
+# the human reads the copy itself at gate 2b.
 
 
-def test_gate2_denies_derivation_before_any_draft_is_approved():
+def test_r6_denies_derivation_before_any_draft_is_approved():
     s = Session()
     decision = s.derive_social("xray")
     assert decision["result"] == "DENY"
     assert "human-approved" in decision["reason"]
 
 
-def test_gate2_asks_once_a_draft_is_human_approved():
+def test_r6_allows_derivation_once_a_draft_is_human_approved():
+    """The behaviour change: approved means proceed, with no second card."""
     s = Session()
     s.approve("yankee")
-    decision = s.derive_social("yankee")
-    assert decision["result"] == "ASK"
-    # Named from the payload, since sys_session_send has no slug parameter.
-    assert "'yankee'" in decision["reason"]
+    assert s.derive_social("yankee") == {"result": "ALLOW"}
 
 
-def test_gate2_still_asks_when_the_payload_names_no_known_slug():
+def test_r6_does_not_ask_when_the_payload_names_no_known_slug():
+    """The payload is prose with no slug, which used only to name the ASK.
+
+    With no ASK to name, an approved session simply proceeds; the slug-exact
+    decision was always R7's.
+    """
     s = Session()
     s.approve("zulu")
     decision = s.derive_social(title="social copy", args={"brief": "do the thing"})
-    assert decision["result"] == "ASK"
-    assert "an approved draft" in decision["reason"]
+    assert decision == {"result": "ALLOW"}
 
 
-def test_gate2_leaves_the_drafting_and_editing_delegations_free():
+def test_r6_leaves_the_drafting_and_editing_delegations_free():
     s = Session()
     for agent in ("blog_writer", "editor"):
         assert s.derive_social("alpha", agent=agent) == {"result": "ALLOW"}
 
 
-def test_gate2_asks_on_the_runner_local_path_with_no_state():
-    # The DENY is stateful and defers; the ASK is stateless and remains. Gate
-    # 2 loses its precision locally, not its existence.
+def test_r6_abstains_entirely_on_the_runner_local_path():
+    """The cost of removing the ASK, pinned deliberately.
+
+    The DENY is stateful and defers with no state, and the ASK that used to
+    remain is gone -- so locally R6 stops guarding social derivation at all.
+    Gate 2b and gate 3 are what still stand in front of shipping there.
+    """
     local = Session(RUNNER_LOCAL)
-    assert local.derive_social("bravo")["result"] == "ASK"
+    assert local.derive_social("bravo") == {"result": "ALLOW"}
 
 
-def test_a_session_id_send_is_not_seen_by_gate2():
+def test_a_session_id_send_is_not_seen_by_r6():
     # Documented hole: continuing an already-open social_writer session
     # carries no agent name. R7 is what catches the output of such a turn.
     s = Session()
@@ -632,9 +645,47 @@ def test_r7_allows_staging_without_a_second_prompt():
 
 
 def test_r7_leaves_every_other_artifact_kind_free():
+    """Only ``social`` (R7) and ``draft`` (R11) are gated.
+
+    ``draft`` left this list when gate 0 arrived: drafting is the expensive
+    step, so R11 refuses to stage one for a slug whose outline no human
+    approved. ``outline`` itself stays free -- the gate is the explicit
+    ``request_outline_approval`` call, not the staging that precedes it, which
+    is the same split gate 2b uses for social copy.
+    """
     s = Session()  # nothing approved at all
-    for kind in ("outline", "draft", "cycle", "dashboard"):
+    for kind in ("outline", "cycle", "dashboard"):
         assert s.call("save_artifact", kind=kind, slug="foxtrot") == {"result": "ALLOW"}
+
+
+def test_r11_denies_a_draft_for_a_slug_with_no_approved_outline():
+    """Gate 0's backstop: the policy, not the prompt, is what stops drafting."""
+    s = Session()
+    verdict = s.call("save_artifact", kind="draft", slug="foxtrot")
+    assert verdict["result"] == "DENY"
+    assert "request_outline_approval" in verdict["reason"]
+
+
+def test_r11_allows_a_draft_once_the_outline_is_approved():
+    """And is slug-exact, so one approval does not unlock a different entry."""
+    s = Session()
+    s.approve_outline("foxtrot")
+    assert s.call("save_artifact", kind="draft", slug="foxtrot") == {"result": "ALLOW"}
+    assert s.call("save_artifact", kind="draft", slug="golf")["result"] == "DENY"
+
+
+def test_r11_defers_on_the_runner_local_path():
+    """Same deferral as R7: never judge on state known to be missing."""
+    local = Session(RUNNER_LOCAL)
+    assert local.call("save_artifact", kind="draft", slug="golf") == {"result": "ALLOW"}
+
+
+def test_r10_asks_on_the_outline_review_and_names_its_tool():
+    """The console recovers tool identity from the reason; see R8's note."""
+    s = Session()
+    verdict = s.call("request_outline_approval", slug="foxtrot")
+    assert verdict["result"] == "ASK"
+    assert "request_outline_approval:" in verdict["reason"]
 
 
 def test_r7_defers_on_the_runner_local_path():
@@ -645,29 +696,55 @@ def test_r7_defers_on_the_runner_local_path():
 # ══ the three gates in workflow order ══════════════════════════════════════
 
 
-def test_the_three_gates_fire_in_order_and_each_unlocks_the_next():
+def test_the_four_gates_fire_in_order_and_each_unlocks_the_next():
     s = Session()
     slug = "hotel"
 
-    # Steps 1-7 are unattended: outline, draft, DRAFTED, editor verdict.
+    # Step 2: blog_writer's outline is staged. Staging is free; the gate is the
+    # explicit review call that follows it.
     assert s.call("save_artifact", kind="outline", slug=slug) == {"result": "ALLOW"}
+
+    # Before gate 0, drafting is shut -- the expensive step cannot start until
+    # a human has signed off the angle.
+    assert s.call("save_artifact", kind="draft", slug=slug)["result"] == "DENY"
+
+    # GATE 0.
+    assert s.gate0(slug)["result"] == "ASK"
+    s.approve_outline(slug)
+
+    # Steps 3-7 are now unattended: draft, DRAFTED, editor verdict. A revision
+    # round re-stages the draft repeatedly and each of those passes.
     assert s.call("save_artifact", kind="draft", slug=slug) == {"result": "ALLOW"}
+    assert s.call("save_artifact", kind="draft", slug=slug) == {"result": "ALLOW"}
+    assert s.call("update_backlog", slug=slug, status="OUTLINED") == {"result": "ALLOW"}
     assert s.call("update_backlog", slug=slug, status="DRAFTED") == {"result": "ALLOW"}
     assert s.derive_social(slug, agent="editor") == {"result": "ALLOW"}
 
-    # Before gate 1, both later gates are shut.
+    # Before gate 1, every later gate is shut.
     assert s.derive_social(slug)["result"] == "DENY"
     assert s.stage_social_call(slug)["result"] == "DENY"
+    assert s.gate2b(slug)["result"] == "DENY"
     assert s.call("post_social", slug=slug, channel="x")["result"] == "DENY"
 
     # GATE 1.
     assert s.gate1(slug)["result"] == "ASK"
     s.approve(slug)
 
-    # GATE 2 now asks rather than refusing, and staging follows silently.
-    assert s.derive_social(slug)["result"] == "ASK"
+    # Derivation and staging now both follow silently on gate 1's signature:
+    # R6 stops refusing and does not ask, so no card sits between approving the
+    # draft and having copy to read at gate 2b.
+    assert s.derive_social(slug) == {"result": "ALLOW"}
     assert s.stage_social_call(slug) == {"result": "ALLOW"}
     s.stage_social(slug, "x", "linkedin")
+
+    # GATE 2b. Staging is silent, so this is the only point a human reads the
+    # copy. Until it is answered, posting stays shut even though the ARTICLE
+    # is approved -- an approved draft never implied approved short-form copy.
+    assert s.call("post_social", slug=slug, channel="x")["result"] == "DENY"
+    assert s.gate2b(slug)["result"] == "ASK"
+    s.approve_social(slug)
+    assert s.social_approved() == [slug]
+
     assert s.call("save_artifact", kind="cycle", slug=slug) == {"result": "ALLOW"}
 
     # GATE 3.
@@ -716,6 +793,10 @@ def test_every_status_the_tool_accepts_has_a_deliberate_verdict():
     """
     expected = {
         "READY": "ALLOW",  # the first state an entry can be in
+        # ALLOW deliberately. The human signature for the outline is recorded
+        # by R10 on request_outline_approval, and R11 enforces it on the draft
+        # artifact. Gating this write too would ask the same question twice.
+        "OUTLINED": "ALLOW",
         "DRAFTED": "ALLOW",
         "EDITED": "ALLOW",
         "APPROVED": "ASK",  # gate 1
@@ -760,10 +841,11 @@ def test_config_yaml_binds_the_renamed_argument():
     config = yaml.safe_load((EXAMPLE_ROOT / "config.yaml").read_text(encoding="utf-8"))
     policy = config["guardrails"]["policies"]["publish_gate"]["function"]
     assert policy["path"].endswith("publish_gate.publish_gate")
-    arguments = policy["arguments"]
-    assert arguments == {"max_articles_per_cycle": 5}
-    # The arguments are bound to the factory signature, so a stale name here
-    # would be a TypeError at agent load time.
+    # No arguments at all now. A leftover `arguments:` block would be bound to
+    # the factory signature at agent load time and fail with a TypeError, so an
+    # empty mapping here is load-bearing, not cosmetic.
+    arguments = policy.get("arguments") or {}
+    assert arguments == {}, f"publish_gate takes no arguments, found {arguments!r}"
     inspect.signature(pg.publish_gate).bind(**arguments)
     assert pg.publish_gate(**arguments) is not None
 

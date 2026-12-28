@@ -101,7 +101,7 @@ Bad: "Section 3: Monitoring"
 
 ### Word Count
 
-**Target: 1400-2000 words.** Not all blogs must be close to 2000 words. Often, if shorter blogs can convey the technical message, make them short and concise.
+**Target: 900-1300 words.** Shorter than it used to be, deliberately: drafts were landing at 2,000-2,800 words and the extra length was padding, not substance. Treat 1300 as a ceiling rather than a goal. If the technical message lands in 900, stop there.
 
 ---
 
@@ -119,7 +119,15 @@ Include Python snippets where showing the code is faster than describing it.
 
 ---
 
-### Self-Check (run before returning the draft)
+### Self-Check (blog_writer runs this before returning a draft)
+
+This is a **writing aid for `blog_writer`**, not the editor's acceptance
+test. Four of these items are quantified per paragraph and four per section,
+so on an 18-paragraph draft they expand to roughly 100 separate prose
+judgments. Requiring all of them to hold at once made PASS statistically
+unreachable: one slug ran 22 rounds and $61 without ever passing, because
+each full rewrite re-rolled every judgment the last one had satisfied. The
+editor grades against **For editor - Verdicts** below, which is a threshold.
 
 - [ ] Standalone pithy phrase or verified quote immediately after the title?
 - [ ] Every paragraph opens with a simple sentence (one clause, no conjunctions)?
@@ -132,14 +140,14 @@ Include Python snippets where showing the code is faster than describing it.
 - [ ] At least one H2 is a direct question?
 - [ ] Each section's first two sentences answer its heading standalone?
 - [ ] Closing ties back to the opening phrase?
-- [ ] Word count 1400-2000?
+- [ ] Word count 900-1300?
 - [ ] Any code verified against official sources? If unverifiable, replaced with prose + doc link?
 - [ ] Are there any digarams added where necessary to show architecture, workflow or data flow
 - [ ] Make sure all hyperlinks are accessible and not brokeny
 
 ---
 
-## Factory Hard Rules — any violation is at minimum a REVISE
+## Factory Hard Rules — BLOCKING; any violation is at minimum a REVISE
 
 1. **Sourcing.** Every factual claim traces to a URL in the backlog entry's `sources:` list. No claim may rest on the writer's prior knowledge.
 2. **No invented capability.** If sources don't establish that a feature exists or behaves a certain way, the draft must not assert it.
@@ -151,13 +159,40 @@ Include Python snippets where showing the code is faster than describing it.
 
 ## For editor — Verdicts
 
-The editor returns exactly one:
+**PASS is a threshold, not a conjunction.** Two tiers decide it.
 
-- **PASS** — ship it. Every rubric item above is satisfied.
-- **REVISE** — specific, fixable problems. List them with line references.
-- **REJECT** — the premise or structure is wrong; rewrite from the outline.
+**BLOCKING — these, and only these, can withhold a PASS:**
 
-Default to REVISE over PASS when unsure.
+1. Any **Factory Hard Rule** violation above (sourcing, invented capability,
+   papered-over gaps, fabricated numbers, non-runnable code).
+2. An **accuracy** defect: a specific claim that no supplied source supports.
+3. A **substance** defect: a section that asserts benefits with no mechanism.
+4. A **structure** defect: no problem up front, or no concrete next step.
+
+**ADVISORY — report every one you find, but none of them blocks shipping:**
+
+Voice, diction, em-dash count, paragraph rhythm, sentence variety, topic-sentence
+form, heading phrasing, cost anchors, word count inside a reasonable band. These
+are craft notes. They make the next draft better. They are not publication vetoes,
+and a draft is not unshippable because its seventh paragraph opens with a
+dependent clause.
+
+The editor returns exactly one verdict:
+
+- **PASS** — zero BLOCKING items. Advisory notes may still be listed, and
+  listing them does not change the verdict. A rigorous review that finds
+  nothing blocking **must** return PASS.
+- **REVISE** — at least one BLOCKING item, all of them fixable by editing.
+  Name each one explicitly. A REVISE with no BLOCKING item is invalid.
+- **REJECT** — the premise or sourcing is too thin to fix by editing.
+
+**When unsure on an ADVISORY item, PASS and note it.** When unsure on a BLOCKING
+item, say what evidence would settle it rather than defaulting to REVISE. The old
+rule here was "default to REVISE over PASS when unsure", and with ~100 debatable
+prose judgments in scope that resolved every ambiguity against shipping.
+
+Quote the sentence you object to. Do not ask for line numbers: you receive the
+draft as text in a delegation payload, not as a numbered file.
 
 ---
 
@@ -165,8 +200,13 @@ Default to REVISE over PASS when unsure.
 
 Short-form copy is derived **from a PASSed draft only**.
 
-**X thread.** 3–5 posts. First post stands alone and contains the most surprising true fact. No "a thread 🧵". At most one hashtag across the whole thread. Final post carries the link, with at least three relevant hashtags
+These limits must match `agents/social_writer/config.yaml`, which is the prompt
+the writer actually runs on. When they disagreed, this file won and the writer's
+own "exactly 3 tweets" was overridden. `tests/test_social_copy_limits.py`
+asserts they stay in step.
 
-**LinkedIn.** 200–300 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause. At least three relevant hashtags
+**X thread.** Exactly 3 posts, never more. First post stands alone and contains the most surprising true fact. No "a thread 🧵". At most one hashtag across the whole thread, and only if it is genuinely a term people follow. Final post carries the link. Compress the arc to: hook → key mechanism → CTA.
+
+**LinkedIn.** 100 to 200 words, one idea, one concrete detail from the post, closing line that invites disagreement rather than applause.
 
 Both must be checkable against the blog draft line by line. Any claim in short-form copy not in the draft is a REVISE on the social artifact.
