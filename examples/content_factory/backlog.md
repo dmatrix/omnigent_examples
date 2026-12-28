@@ -39,7 +39,7 @@
   - https://www.databricks.com/blog/blocking-slow-burn-attacks-contextual-policies-omnigent
   
 ## fanout-test-alpha
-- status: APPROVED
+- status: READY
 - title: Fan-out Test Alpha: Delegating Across Harnesses
 - summary: FAN-OUT TEST ENTRY, not for publication. Topic is real so the draft has something to cite: how an Omnigent supervisor delegates to sub-agents that each declare their own harness, using the cross_harness_coding example where Codex implements and Claude reviews inside one session.
 - sources:
@@ -47,7 +47,7 @@
   - https://github.com/dmatrix/omnigent_examples/tree/main/examples/cross_harness_coding
 
 ## fanout-test-bravo
-- status: APPROVED
+- status: READY
 - title: Fan-out Test Bravo: Policies That Gate Tools
 - summary: FAN-OUT TEST ENTRY, not for publication. Topic is real so the draft has something to cite: how Omnigent policies return ALLOW, ASK or DENY on a tool call, and how a guarded tool stops an irreversible action until a human answers.
 - sources:
@@ -55,7 +55,7 @@
   - https://omnigent.ai/docs/policies/overview
 
 ## fanout-test-charlie
-- status: APPROVED
+- status: READY
 - title: Fan-out Test Charlie: Session State Against Slow-burn Attacks
 - summary: FAN-OUT TEST ENTRY, not for publication. Topic is real so the draft has something to cite: why per-call guardrails miss an attack split across individually harmless steps, and how the builtin risk_score accumulator blocks the final egress once cumulative risk crosses a threshold.
 - sources:
@@ -63,7 +63,7 @@
   - https://www.databricks.com/blog/blocking-slow-burn-attacks-contextual-policies-omnigent
 
 ## fanout-test-delta
-- status: APPROVED
+- status: READY
 - title: Fan-out Test Delta: One Agent Config, Four Harnesses
 - summary: FAN-OUT TEST ENTRY, not for publication. Topic is real so the draft has something to cite: running the same inspector agent across four different execution harnesses from one configuration, as the harness_portability example does.
 - sources:

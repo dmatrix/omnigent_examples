@@ -128,10 +128,32 @@ cat examples/content_factory/backlog.md
 
 It is a live working file, so read it rather than trusting a count here. As
 checked in it holds nine entries: five `PUBLISHED` articles the factory actually
-shipped, and four `fanout-test-*` entries left at `APPROVED` from exercising the
-console's parallel dispatch. **Nothing is `READY`**, which is the backlog's
-normal condition after a few cycles — add an entry, or point the console's Run
-menu at an unfinished slug, which resumes rather than restarting.
+shipped, and four `fanout-test-*` entries left at `READY` with no artifacts on
+disk, so a clone can run a cycle, or all four at once, without any setup.
+
+Those four are **demo fixtures, and resetting them is a routine chore.** Run
+them, then put them back:
+
+```bash
+# statuses back to READY
+sed -i '' '/^## fanout-test-/,/^$/ s/^- status: .*/- status: READY/' \
+  examples/content_factory/backlog.md
+# and the artifacts they produced
+rm -f  examples/content_factory/artifacts/{outlines,drafts}/fanout-test-*.md \
+       examples/content_factory/artifacts/social/fanout-test-*.md
+rm -rf examples/content_factory/artifacts/published/fanout-test-*
+```
+
+Sessions hold state too, so a full reset also means deleting the per-slug
+sessions (`DELETE /v1/sessions/{id}`, which takes their `session_state` and
+therefore the gate approvals with it) and dropping their entries from
+`.omnigent_console/sessions.json`. Deleting the whole `.omnigent_console/`
+directory does the same job more bluntly, at the cost of every other session's
+transcript.
+
+A backlog with nothing `READY` is the normal condition after a few real cycles.
+When you get there, add an entry or point the console's Run menu at an
+unfinished slug, which resumes rather than restarting.
 
 The lifecycle is five states and `READY` is the first of them:
 
