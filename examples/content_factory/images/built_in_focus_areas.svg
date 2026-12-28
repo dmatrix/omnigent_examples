@@ -1,0 +1,105 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 540" width="1200" height="540"
+     role="img" aria-labelledby="title desc"
+     font-family="'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif">
+  <title id="title">Built-in focus areas</title>
+  <desc id="desc">The seven built-in focus areas issue detection clusters findings into. Four concern what the response says: Correctness catches factual errors, hallucinations, or responses that contradict provided data; Adherence catches violations of instructions, constraints, or output formats; Relevance catches responses that do not address the user's request; Safety catches harmful, biased, or policy-violating output. Three concern how the run behaved: Latency catches unusually slow responses or spans; Execution catches failed tool calls, errors, or incomplete actions; Cost catches unusual token or repeated tool-call spending compared with the agent's baseline. Each focus area can be turned on or off.</desc>
+
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#1a1a2e"/>
+      <stop offset="100%" stop-color="#16213e"/>
+    </linearGradient>
+    <!-- Same two card gradients as the lifecycle diagram, but the split carries
+         a different meaning here, so the legend names it. Blue reads the
+         response; green reads the run that produced it. -->
+    <linearGradient id="sayG" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#2980b9"/>
+      <stop offset="100%" stop-color="#1a5276"/>
+    </linearGradient>
+    <linearGradient id="runG" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#1b6b4a"/>
+      <stop offset="100%" stop-color="#148f4b"/>
+    </linearGradient>
+
+    <filter id="shadow" x="-5%" y="-5%" width="110%" height="115%">
+      <feDropShadow dx="0" dy="3" stdDeviation="6" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+
+  <rect width="1200" height="540" fill="url(#bg)"/>
+
+  <!-- Subtle grid -->
+  <g opacity="0.03" stroke="#fff" stroke-width="0.5">
+    <line x1="0" y1="120" x2="1200" y2="120"/><line x1="0" y1="240" x2="1200" y2="240"/>
+    <line x1="0" y1="360" x2="1200" y2="360"/><line x1="0" y1="480" x2="1200" y2="480"/>
+    <line x1="200" y1="0" x2="200" y2="540"/><line x1="400" y1="0" x2="400" y2="540"/>
+    <line x1="600" y1="0" x2="600" y2="540"/><line x1="800" y1="0" x2="800" y2="540"/>
+    <line x1="1000" y1="0" x2="1000" y2="540"/>
+  </g>
+
+  <!-- Title -->
+  <text x="600" y="46" text-anchor="middle" font-size="25" font-weight="600" fill="#fff">Built-in focus areas</text>
+  <text x="600" y="72" text-anchor="middle" font-size="13" fill="#7ec8e3">Seven categories detection clusters findings into · a set you toggle, not a sequence you follow</text>
+
+  <!-- Legend: the colour split is semantic, so it gets named -->
+  <g font-size="11.5">
+    <rect x="422" y="86" width="10" height="10" rx="2" fill="url(#sayG)"/>
+    <text x="438" y="95" fill="#a8e6cf">what the response says</text>
+    <rect x="644" y="86" width="10" height="10" rx="2" fill="url(#runG)"/>
+    <text x="660" y="95" fill="#a8e6cf">how the run behaved</text>
+  </g>
+
+  <!-- Cards: row 1 reads the response, row 2 reads the run -->
+  <g filter="url(#shadow)">
+    <rect x="40"  y="116" width="250" height="142" rx="10" fill="url(#sayG)"/>
+    <rect x="330" y="116" width="250" height="142" rx="10" fill="url(#sayG)"/>
+    <rect x="620" y="116" width="250" height="142" rx="10" fill="url(#sayG)"/>
+    <rect x="910" y="116" width="250" height="142" rx="10" fill="url(#sayG)"/>
+    <rect x="185" y="280" width="250" height="142" rx="10" fill="url(#runG)"/>
+    <rect x="475" y="280" width="250" height="142" rx="10" fill="url(#runG)"/>
+    <rect x="765" y="280" width="250" height="142" rx="10" fill="url(#runG)"/>
+  </g>
+
+  <!-- Correctness -->
+  <text x="64"  y="154" font-size="16" font-weight="600" fill="#fff">Correctness</text>
+  <text x="64"  y="192" font-size="12.5" fill="#fff">Factual errors, hallucinations,</text>
+  <text x="64"  y="212" font-size="12.5" fill="#fff">or responses that contradict</text>
+  <text x="64"  y="232" font-size="12.5" fill="#fff">the data you provided</text>
+
+  <!-- Adherence -->
+  <text x="354" y="154" font-size="16" font-weight="600" fill="#fff">Adherence</text>
+  <text x="354" y="192" font-size="12.5" fill="#fff">Violations of instructions,</text>
+  <text x="354" y="212" font-size="12.5" fill="#fff">constraints, or output</text>
+  <text x="354" y="232" font-size="12.5" fill="#fff">formats</text>
+
+  <!-- Relevance -->
+  <text x="644" y="154" font-size="16" font-weight="600" fill="#fff">Relevance</text>
+  <text x="644" y="192" font-size="12.5" fill="#fff">Responses that do not</text>
+  <text x="644" y="212" font-size="12.5" fill="#fff">address the user's request</text>
+
+  <!-- Safety -->
+  <text x="934" y="154" font-size="16" font-weight="600" fill="#fff">Safety</text>
+  <text x="934" y="192" font-size="12.5" fill="#fff">Harmful, biased, or</text>
+  <text x="934" y="212" font-size="12.5" fill="#fff">policy-violating output</text>
+
+  <!-- Latency -->
+  <text x="209" y="318" font-size="16" font-weight="600" fill="#fff">Latency</text>
+  <text x="209" y="356" font-size="12.5" fill="#fff">Unusually slow responses</text>
+  <text x="209" y="376" font-size="12.5" fill="#fff">or spans</text>
+
+  <!-- Execution -->
+  <text x="499" y="318" font-size="16" font-weight="600" fill="#fff">Execution</text>
+  <text x="499" y="356" font-size="12.5" fill="#fff">Failed tool calls, errors,</text>
+  <text x="499" y="376" font-size="12.5" fill="#fff">or incomplete actions</text>
+
+  <!-- Cost -->
+  <text x="789" y="318" font-size="16" font-weight="600" fill="#fff">Cost</text>
+  <text x="789" y="356" font-size="12.5" fill="#fff">Unusual token or repeated</text>
+  <text x="789" y="376" font-size="12.5" fill="#fff">tool-call spending against</text>
+  <text x="789" y="396" font-size="12.5" fill="#fff">the agent's baseline</text>
+
+  <!-- Footer notes -->
+  <text x="600" y="454" text-anchor="middle" font-size="11.5" fill="#7ec8e3">Each focus area is a built-in category you can turn on or off before a detection run, so you aim the pass at the failures you care about.</text>
+  <text x="600" y="478" text-anchor="middle" font-size="11.5" fill="#f5b7b1">Databricks managed MLflow also lets you prioritize findings and add custom categories for application-specific failures.</text>
+  <text x="600" y="502" text-anchor="middle" font-size="11" fill="#8fa3bf">MLflow lists all seven as independent built-in categories — the two-color split above is a reading aid, not an MLflow grouping.</text>
+</svg>
